@@ -17,28 +17,28 @@
 
 <br>
 
-# 下载最新版 · v1.8.4
+# 下载最新版 · v1.8.5
 
 <p align="center">
-  <a href="https://github.com/VlanTech/Simple-Melody/releases/download/v1.8.4/SimpleMelody-1.8.4.dmg">
-    <img src="https://img.shields.io/badge/⬇%20下载%20SimpleMelody--1.8.4.dmg-0A84FF?style=for-the-badge&logo=apple&logoColor=white" alt="Download SimpleMelody-1.8.4.dmg">
+  <a href="https://github.com/VlanTech/Simple-Melody/releases/download/v1.8.5/SimpleMelody-1.8.5.dmg">
+    <img src="https://img.shields.io/badge/⬇%20下载%20SimpleMelody--1.8.5.dmg-0A84FF?style=for-the-badge&logo=apple&logoColor=white" alt="Download SimpleMelody-1.8.5.dmg">
   </a>
 </p>
 
 <p align="center">
   <b>推荐：</b>
-  <a href="https://github.com/VlanTech/Simple-Melody/releases/download/v1.8.4/SimpleMelody-1.8.4.dmg"><code>SimpleMelody-1.8.4.dmg</code></a>
-  （约 5.6 MB）
+  <a href="https://github.com/VlanTech/Simple-Melody/releases/download/v1.8.5/SimpleMelody-1.8.5.dmg"><code>SimpleMelody-1.8.5.dmg</code></a>
+  （约 5.9 MB）
   &nbsp;·&nbsp;
   <a href="https://github.com/VlanTech/Simple-Melody/releases/latest">GitHub Releases</a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/VlanTech/Simple-Melody/releases/download/v1.8.4/SimpleMelody-1.8.4.zip">备用 ZIP</a>
+  <a href="https://github.com/VlanTech/Simple-Melody/releases/download/v1.8.5/SimpleMelody-1.8.5.zip">备用 ZIP</a>
 </p>
 
 仓库根目录也放了同一份安装包，方便直接点开：
 
-- [`SimpleMelody-1.8.4.dmg`](./SimpleMelody-1.8.4.dmg)
-- [`SimpleMelody-1.8.4.zip`](./SimpleMelody-1.8.4.zip)
+- [`SimpleMelody-1.8.5.dmg`](./SimpleMelody-1.8.5.dmg)
+- [`SimpleMelody-1.8.5.zip`](./SimpleMelody-1.8.5.zip)
 
 安装：打开 `.dmg`，把 `Simple Melody.app` 拖进「应用程序」。
 
@@ -94,10 +94,10 @@ open build/Build/Products/Release/SimpleMelody.app
 
 ```
 Simple-Melody/
-├── SimpleMelody-1.8.4.dmg       # 最新安装包（显眼放在根目录）
-├── SimpleMelody-1.8.4.zip
+├── SimpleMelody-1.8.5.dmg       # 最新安装包（显眼放在根目录）
+├── SimpleMelody-1.8.5.zip
 ├── SimpleMelody.xcodeproj/      # Xcode 工程
-├── SimpleMelody/                # 应用源码（v1.8.4）
+├── SimpleMelody/                # 应用源码（v1.8.5）
 ├── skills/                      # 词炼成 / 曲炼成（与 App 内置 Skill 内容一致）
 │   ├── smelody-lyric-create/SKILL.md
 │   └── smelody-music-create/SKILL.md

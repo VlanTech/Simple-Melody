@@ -15,6 +15,9 @@ enum SongTransitionDirection: Equatable {
 struct ContentView: View {
     @Environment(\.modelContext) private var context
     @EnvironmentObject private var themeManager: ThemeManager
+    @StateObject private var editUndo = SongEditUndoCenter()
+    /// 切歌会按 song.id 重建编辑器，Imagine 的遮罩和取消要留在这里。
+    @StateObject private var imagineSession = ImagineSession()
 
     @Query(sort: [SortDescriptor(\Song.updatedAt, order: .reverse)])
     private var songs: [Song]
@@ -91,8 +94,17 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .deleteSelectedSongsRequested)) { _ in
             handleDeleteSelected()
         }
+        .environmentObject(editUndo)
+        .environmentObject(imagineSession)
         .onAppear {
             UpdateChecker.shared.checkOnLaunch()
+            editUndo.installShortcut {
+                editUndo.undo(in: context)
+            }
+        }
+        .onDisappear {
+            editUndo.removeShortcut()
+            imagineSession.cancel()
         }
     }
 
@@ -120,6 +132,7 @@ struct ContentView: View {
 
         guard DeleteConfirmator.confirm(title: title, message: message) else { return }
         guard let trash = SongFolder.fetchTrashFolder(context: context) else { return }
+        editUndo.record(.moveSongToTrash, songs: toTrash)
 
         let idsToRemove = Set(toTrash.map { $0.id })
         for song in toTrash {
@@ -290,6 +303,7 @@ struct ContentView: View {
         section.song = new
         new.sections.append(section)
         try? context.save()
+        editUndo.recordCreated(.createSong, songs: [new])
         selectedSongIDs = [new.id]
         primarySongID = new.id
         // 激活新歌的第一段
@@ -299,6 +313,7 @@ struct ContentView: View {
 
 private struct EmptySongView: View {
     @Environment(\.modelContext) private var context
+    @EnvironmentObject private var editUndo: SongEditUndoCenter
 
     @Query(sort: [SortDescriptor(\Song.updatedAt, order: .reverse)])
     private var songs: [Song]
@@ -325,6 +340,7 @@ private struct EmptySongView: View {
                 section.song = new
                 new.sections.append(section)
                 try? context.save()
+                editUndo.recordCreated(.createSong, songs: [new])
             } label: {
                 Label(L("新建歌曲"), systemImage: "plus")
                     .padding(.horizontal, 8)
@@ -340,5 +356,6 @@ private struct EmptySongView: View {
 #Preview {
     ContentView()
         .environmentObject(ThemeManager())
+        .environmentObject(SongEditUndoCenter())
         .modelContainer(for: [Song.self, SongSection.self, PronunciationAnnotation.self, SongIdea.self], inMemory: true)
 }

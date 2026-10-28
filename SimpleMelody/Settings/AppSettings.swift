@@ -21,7 +21,7 @@ final class AppSettings: ObservableObject {
         }
     }
 
-    /// 歌词预览段落下方小字：笔记（默认）或译文
+    /// 歌词预览段落下方小字：笔记（默认）、译文或注音
     @Published var previewCaptionSource: PreviewCaptionSource {
         didSet {
             UserDefaults.standard.set(previewCaptionSource.rawValue, forKey: Key.previewCaption)

@@ -65,6 +65,11 @@ enum SectionDragMath {
         }
     }
 
+    /// 按下点在文本框里时，这次拖动只选字，不能开始段落重排。
+    static func mapsPressToSectionReorder(inTextBox: Bool) -> Bool {
+        !inTextBox
+    }
+
     /// 不按下的双指拖动走滚轮。自然滚动时增量已经跟手指同向，关掉自然滚动时要翻回来。
     static func trackpadFingerDelta(
         scrollingDeltaX: CGFloat,
@@ -111,6 +116,130 @@ enum SectionDragMath {
             }
             return .pass
         }
+    }
+
+    // MARK: 段落拍数
+
+    /// 拍号分子，和节拍器同一读法。空的或读不出时按 4。
+    static func sectionBeatsPerBar(meter: String) -> Int {
+        let trimmed = meter.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = trimmed.split(separator: "/")
+        guard parts.count == 2, let numerator = Int(parts[0]) else { return 4 }
+        return max(1, min(numerator, 12))
+    }
+
+    /// 存下来的拍数收成正的整小节。没设过（≤0）算一小节。
+    static func alignedSectionBeatCount(stored: Int, meter: String) -> Int {
+        let step = sectionBeatsPerBar(meter: meter)
+        guard stored > 0 else { return step }
+        let bars = max(1, Int((Double(stored) / Double(step)).rounded()))
+        return bars * step
+    }
+
+    /// 加减若干小节，结果仍是整小节，并且至少留一小节。
+    static func steppedSectionBeatCount(stored: Int, meter: String, barDelta: Int) -> Int {
+        let step = sectionBeatsPerBar(meter: meter)
+        let aligned = alignedSectionBeatCount(stored: stored, meter: meter)
+        let bars = max(1, aligned / step + barDelta)
+        return bars * step
+    }
+
+    /// 连续拍点落在哪一段。拍点从 0 数，段与段之间不插空拍。越过最后一拍返回空。
+    static func sectionIndex(atBeat beatIndex: Int, counts: [Int]) -> Int? {
+        guard beatIndex >= 0 else { return nil }
+        var start = 0
+        for (index, count) in counts.enumerated() {
+            let length = max(0, count)
+            if length > 0, beatIndex < start + length {
+                return index
+            }
+            start += length
+        }
+        return nil
+    }
+
+    /// 这一拍是不是某段的第一拍。跟段打拍用它决定何时滚到下一段。
+    static func beatStartsSection(beatIndex: Int, counts: [Int]) -> Bool {
+        guard beatIndex >= 0 else { return false }
+        var start = 0
+        for count in counts {
+            let length = max(0, count)
+            if length == 0 { continue }
+            if beatIndex == start { return true }
+            if beatIndex < start + length { return false }
+            start += length
+        }
+        return false
+    }
+
+    /// 能唱出来的音节。标点、空格、注音标记不算。汉字、假名、韩文音节各算 1，英文按连续元音计。
+    static func sungUnits(_ text: String) -> Int {
+        var count = 0
+        var latin = ""
+        func flushLatin() {
+            guard !latin.isEmpty else { return }
+            count += max(1, latinVowelGroups(latin))
+            latin = ""
+        }
+        for ch in text {
+            if ch == "'" || ch == "’" || ch == "ʼ" {
+                continue
+            }
+            if isASCIILetter(ch) {
+                latin.append(ch)
+                continue
+            }
+            flushLatin()
+            if countsAsSungUnit(ch) {
+                count += 1
+            }
+        }
+        flushLatin()
+        return count
+    }
+
+    /// 写词要对齐的拍数。已经设过就用设过的；没设过时，空词按一小节，有词则向上收到整小节。
+    static func lyricBeatTarget(stored: Int, meter: String, lyrics: String) -> Int {
+        if stored > 0 {
+            return alignedSectionBeatCount(stored: stored, meter: meter)
+        }
+        let step = sectionBeatsPerBar(meter: meter)
+        let units = sungUnits(lyrics)
+        guard units > 0 else { return step }
+        let bars = max(1, (units + step - 1) / step)
+        return bars * step
+    }
+
+    private static func isASCIILetter(_ ch: Character) -> Bool {
+        guard let scalar = ch.unicodeScalars.first, ch.unicodeScalars.count == 1 else { return false }
+        let value = scalar.value
+        return (65...90).contains(value) || (97...122).contains(value)
+    }
+
+    private static func latinVowelGroups(_ word: String) -> Int {
+        let vowels = Set("aeiouy")
+        var groups = 0
+        var inVowel = false
+        for ch in word.lowercased() {
+            if vowels.contains(ch) {
+                if !inVowel { groups += 1 }
+                inVowel = true
+            } else {
+                inVowel = false
+            }
+        }
+        return groups
+    }
+
+    private static func countsAsSungUnit(_ ch: Character) -> Bool {
+        guard let scalar = ch.unicodeScalars.first, ch.unicodeScalars.count == 1 else { return false }
+        let value = scalar.value
+        if (48...57).contains(value) { return true }
+        if (0x4E00...0x9FFF).contains(value) || (0x3400...0x4DBF).contains(value) { return true }
+        if (0x3041...0x3096).contains(value) { return true }
+        if (0x30A1...0x30FA).contains(value) || value == 0x30FC { return true }
+        if (0xAC00...0xD7AF).contains(value) { return true }
+        return false
     }
 
     // MARK: 放下插入
@@ -262,6 +391,48 @@ enum SectionDragMath {
     /// 指针落在这一行里（含上下边缘）。纵坐标从上往下增大。
     static func pointerOwnsRow(dropY: CGFloat, rowHeight: CGFloat) -> Bool {
         rowHeight > 0 && dropY >= 0 && dropY <= rowHeight
+    }
+
+    /// 一段在屏幕上的框。原点在左下，`maxY` 是上沿。
+    struct SectionRowBand: Equatable {
+        var id: UUID
+        var rect: CGRect
+    }
+
+    /// 按下或松手落在哪一段。叠在一起时认更矮的框，收起后残留的高框不能把下面的段抢走。
+    /// 缝隙仍归更近的一段；只有两边一样近时才认位置更高的那一段。
+    static func sectionRowID(
+        at point: CGPoint,
+        rows: [SectionRowBand],
+        slack: CGFloat = 12
+    ) -> UUID? {
+        var best: (id: UUID, distance: CGFloat, height: CGFloat, top: CGFloat)?
+        for row in rows {
+            let rect = row.rect
+            guard rect.width > 1, rect.height > 1 else { continue }
+            guard point.x >= rect.minX, point.x <= rect.maxX else { continue }
+            let localY = rect.maxY - point.y
+            let distance: CGFloat
+            if localY < 0 {
+                distance = -localY
+            } else if localY > rect.height {
+                distance = localY - rect.height
+            } else {
+                distance = 0
+            }
+            guard distance <= slack else { continue }
+            if let current = best {
+                let closer = distance < current.distance - 0.5
+                let sameDistance = abs(distance - current.distance) <= 0.5
+                let insideBoth = sameDistance && distance <= 0.5 && current.distance <= 0.5
+                let tighter = insideBoth && rect.height < current.height - 0.5
+                let sameHeight = !insideBoth || abs(rect.height - current.height) <= 0.5
+                let higher = sameDistance && sameHeight && !tighter && rect.maxY > current.top + 0.5
+                if !closer && !tighter && !higher { continue }
+            }
+            best = (row.id, distance, rect.height, rect.maxY)
+        }
+        return best?.id
     }
 
     /// 顶头那一首，插到前面的区域占行高的三分之二。

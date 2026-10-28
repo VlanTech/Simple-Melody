@@ -25,16 +25,20 @@ struct SongEditorView: View {
     /// 各段落笔记/译文侧栏。Command 点击时整首歌共用这一份状态。
     @State private var sectionPanels: [UUID: SectionSidePanel] = [:]
     @State private var imagineRequest: ImagineRequest?
-    @State private var imagineBusy = false
     @State private var imagineMessage: String?
-    @State private var imagineTask: Task<Void, Never>?
-    @StateObject private var imagineCancel = ImagineCancelMonitor()
     @AppStorage("export.includeLyrics") private var exportLyrics = true
     @AppStorage("export.includeTranslation") private var exportTranslation = true
     @AppStorage("export.includeRuby") private var exportRuby = true
     @AppStorage("export.includeNotes") private var exportNotes = true
     @AppStorage("export.includeIdeas") private var exportIdeas = true
+    @AppStorage("export.includeBeats") private var exportBeats = true
+    @EnvironmentObject private var editUndo: SongEditUndoCenter
+    @EnvironmentObject private var imagineSession: ImagineSession
+    @FocusState private var metadataFocus: SongFieldUndo.Field?
+    @State private var metadataBaseline: SongUndoSnapshot?
     @State private var showExportDialog = false
+    /// 歌词栏可视高度。末段跳转也要能顶到分界线，所以滚动内容下面留出同样的空白。
+    @State private var sectionsViewportHeight: CGFloat = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -76,7 +80,8 @@ struct SongEditorView: View {
                 includeTranslation: $exportTranslation,
                 includeRuby: $exportRuby,
                 includeNotes: $exportNotes,
-                includeIdeas: $exportIdeas
+                includeIdeas: $exportIdeas,
+                includeBeats: $exportBeats
             ) { options in
                 showExportDialog = false
                 DispatchQueue.main.async {
@@ -90,7 +95,7 @@ struct SongEditorView: View {
             }
         }
         .overlay {
-            if imagineBusy {
+            if ImagineRunBook.isRunning(run: imagineSession.run, songID: song.id.uuidString) {
                 VStack(spacing: 8) {
                     ProgressView(L("正在请模型处理"))
                     Text(L("按 Command-Esc 取消"))
@@ -107,16 +112,6 @@ struct SongEditorView: View {
                 }
             }
         }
-        .onChange(of: imagineBusy) { _, busy in
-            if busy {
-                imagineCancel.start { cancelImagine() }
-            } else {
-                imagineCancel.stop()
-            }
-        }
-        .onDisappear {
-            imagineCancel.stop()
-        }
         .alert(L("Imagine"), isPresented: Binding(
             get: { imagineMessage != nil },
             set: { if !$0 { imagineMessage = nil } }
@@ -124,6 +119,12 @@ struct SongEditorView: View {
             Button(L("确定"), role: .cancel) { imagineMessage = nil }
         } message: {
             Text(imagineMessage ?? "")
+        }
+        .onChange(of: metadataFocus) { old, new in
+            commitMetadataFocus(old: old, new: new)
+        }
+        .onDisappear {
+            commitMetadataFocus(old: metadataFocus, new: nil)
         }
     }
 
@@ -273,6 +274,7 @@ struct SongEditorView: View {
                         get: { song.bpm ?? 0 },
                         set: { song.bpm = $0 == 0 ? nil : $0 }
                     ), format: .number)
+                    .focused($metadataFocus, equals: .bpm)
                     .frame(width: 80)
                     .fixedSize()
                 }
@@ -283,6 +285,7 @@ struct SongEditorView: View {
                         get: { song.musicalKey ?? "" },
                         set: { song.musicalKey = $0.isEmpty ? nil : $0 }
                     ))
+                    .focused($metadataFocus, equals: .key)
                     .frame(width: 140)
                     .fixedSize()
                 }
@@ -292,7 +295,10 @@ struct SongEditorView: View {
                     Text(L("节拍")).font(.caption).foregroundStyle(.primary)
                     Picker("", selection: Binding(
                         get: { BeatPreset.from(string: song.beat) },
-                        set: { song.beat = $0.rawValue }
+                        set: {
+                        editUndo.record(.editSongBeat, songs: [song])
+                        song.beat = $0.rawValue
+                    }
                     )) {
                         ForEach(BeatPreset.standard) { preset in
                             Text(preset.localizedName).tag(preset)
@@ -307,16 +313,27 @@ struct SongEditorView: View {
                 // v1.7.7 Delta: 节拍器（声音 + 闪烁）
                 VStack(alignment: .leading, spacing: 4) {
                     Text(L("节拍器")).font(.caption).foregroundStyle(.primary)
-                    MetronomeView(controller: metronome, bpm: song.bpm, beat: song.beat)
+                    MetronomeView(
+                        controller: metronome,
+                        bpm: song.bpm,
+                        beat: song.beat,
+                        followCounts: song.orderedSections.map {
+                            SectionDragMath.alignedSectionBeatCount(stored: $0.beatCount, meter: song.beat)
+                        }
+                    )
                         .frame(height: 24)
                 }
                 .onChange(of: song.bpm) { _, _ in
-                    if metronome.isRunning { metronome.update(bpm: song.bpm, beat: song.beat) }
+                    if metronome.isRunning || metronome.isFollowing {
+                        metronome.update(bpm: song.bpm, beat: song.beat)
+                    }
                 }
                 .onChange(of: song.beat) { _, _ in
-                    if metronome.isRunning { metronome.update(bpm: song.bpm, beat: song.beat) }
+                    if metronome.isRunning || metronome.isFollowing {
+                        metronome.update(bpm: song.bpm, beat: song.beat)
+                    }
                 }
-                .onDisappear { metronome.stop() }
+                .onDisappear { metronome.stopAll() }
             }
             .fixedSize()
 
@@ -350,35 +367,54 @@ struct SongEditorView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func toggleLanguage(_ code: String) {
-        var langs = song.languages
-        if let idx = langs.firstIndex(of: code) {
-            // 至少保留一个，不能全取消
-            if langs.count > 1 {
-                langs.remove(at: idx)
+    /// 离开速度或调式后记一笔，点回去也能用 Command+Z 撤回。输入过程中仍先撤回这次打字。
+    private func commitMetadataFocus(old: SongFieldUndo.Field?, new: SongFieldUndo.Field?) {
+        let before = metadataBaseline
+        metadataBaseline = nil
+        DispatchQueue.main.async {
+            if let old, let before,
+               let snapshot = SongFieldUndo.committed(
+                before: before,
+                bpm: song.bpm,
+                musicalKey: song.musicalKey,
+                field: old
+               ) {
+                editUndo.recordRestore(old == .bpm ? .editSongBPM : .editSongKey, snapshot: snapshot)
             }
-        } else {
-            langs.append(code)
+            guard new != nil else { return }
+            metadataBaseline = SongUndoSnapshot.capture(song)
+            guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return }
+            guard SongFieldUndo.discardsStaleFieldUndo(isLyricsEditor: editor is PassthroughTextView) else { return }
+            if let undo = editor.undoManager, undo !== editor.window?.undoManager {
+                undo.removeAllActions()
+            } else {
+                editor.undoManager?.removeAllActions(withTarget: editor)
+            }
         }
+    }
+
+    private func toggleLanguage(_ code: String) {
+        guard let langs = SongLanguageEdit.toggled(song.languages, code: code) else { return }
+        editUndo.record(.editSongLanguages, songs: [song])
         song.languages = langs
         song.updatedAt = Date()
         try? context.save()
     }
 
     // 段落列表用滚动视图而不是列表：列表的表格视图会挡住折叠和笔记动画。
+    // 不用懒加载。收起后懒加载常常留着旧高度，拖动和换序动画就对不上。
 
     private var sectionsScroll: some View {
         ScrollViewReader { proxy in
             scrollableSectionsView(proxy: proxy)
         }
-        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: song.sections.map(\.id))
     }
 
     /// 左键拖动重排，右键拖动滑出 Imagine 和删除。两件事同时在，不再看设置开关。
     @ViewBuilder
     private func scrollableSectionsView(proxy: ScrollViewProxy) -> some View {
         ScrollView {
-            LazyVStack(spacing: 6) {
+            VStack(spacing: 6) {
                 ForEach(song.orderedSections) { section in
                     SwipeDeleteSectionWrapper(
                         section: section,
@@ -390,6 +426,11 @@ struct SongEditorView: View {
                         focusBodyOnNextSectionChange: $focusBodyOnNextSectionChange,
                         onDelete: { deleteSectionsByID(section.id) },
                         onImagine: { imagineRequest = ImagineRequest(sectionID: section.id) },
+                        imagineBlocked: ImagineRunBook.blocks(
+                            run: imagineSession.run,
+                            songID: song.id.uuidString,
+                            sectionID: section.id.uuidString
+                        ),
                         onDrop: { target, ids, location, height in
                             handleSectionDrop(
                                 draggedIDs: ids,
@@ -405,14 +446,27 @@ struct SongEditorView: View {
                 addSectionBar
                     .padding(.top, 12)
                     .padding(.bottom, 32)
+                // 末段跳转也要能顶到分界线，不能停在歌词栏下半。
+                Color.clear
+                    .frame(height: sectionsViewportHeight)
+                    .accessibilityHidden(true)
             }
             .padding(.horizontal, 24)
+            // 换序只改 order，不改段落 id 集合。动画跟着排好的顺序走。
+            .animation(.spring(response: 0.4, dampingFraction: 0.85), value: song.orderedSections.map(\.id))
         }
+        .contentMargins(.vertical, 0, for: .scrollContent)
         .background(Color(NSColor.textBackgroundColor))
         .background(
             ScrollFrameReporter { frame, anchor in
                 autoScroller.scrollViewFrame = frame
                 autoScroller.scrollAnchorView = anchor
+                let height = frame.height
+                guard height > 1, abs(sectionsViewportHeight - height) > 0.5 else { return }
+                // 排版进行中不能写状态，否则窗口会要求再排一次，直到超出次数崩溃。
+                DispatchQueue.main.async {
+                    updateSectionsViewport(height)
+                }
             }
         )
         .onAppear {
@@ -426,20 +480,37 @@ struct SongEditorView: View {
             autoScroller.stop()
             ReorderDragCenter.shared.onSectionDrop = nil
         }
-        .onChange(of: song.sections.map(\.id)) { _, _ in
+        .onChange(of: song.orderedSections.map(\.id)) { _, _ in
             autoScroller.orderedSections = song.orderedSections
         }
         .onChange(of: activeSectionID) { _, newID in
             if let id = newID {
                 autoScroller.currentTopSectionID = id
+                // 跟段自己用 0.45 秒滚，这里不要再弹一次。
+                if metronome.isFollowing { return }
                 withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-                    proxy.scrollTo(id, anchor: .center)
+                    proxy.scrollTo(id, anchor: .top)
                 }
+            }
+        }
+        .onChange(of: metronome.followSectionIndex) { _, index in
+            guard let index else { return }
+            let sections = song.orderedSections
+            guard sections.indices.contains(index) else { return }
+            let id = sections[index].id
+            // 跟段换选中段，歌词预览跟着高亮。不要把光标抢进歌词框。
+            focusBodyOnNextSectionChange = false
+            if activeSectionID != id {
+                activeSectionID = id
+            }
+            // 顶到元信息下面的分界线，不把段落中心对到歌词栏中心。
+            withAnimation(.easeInOut(duration: 0.45)) {
+                proxy.scrollTo(id, anchor: .top)
             }
         }
     }
 
-    // MARK: 拖拽（v1.7.9 Beta+：ScrollView + .dropDestination 任意位置拖动）
+    // MARK: 拖拽（文本框以外才重排）
 
     private func panelBinding(for id: UUID) -> Binding<SectionSidePanel> {
         Binding(
@@ -462,6 +533,12 @@ struct SongEditorView: View {
             control: control,
             commandHeld: commandHeld
         )
+        let collapseChanges = zip(ordered, after).contains { section, state in
+            section.isCollapsed != state.collapsed
+        }
+        if collapseChanges {
+            editUndo.record(.collapseSection, songs: [song])
+        }
         withAnimation(.easeInOut(duration: 0.2)) {
             for (offset, section) in ordered.enumerated() {
                 sectionPanels[section.id] = after[offset].panel
@@ -470,6 +547,12 @@ struct SongEditorView: View {
                 }
             }
         }
+    }
+
+    /// 只在高度真正变化时写入。排版过程中反复写会让窗口一直要求再排一次。
+    private func updateSectionsViewport(_ height: CGFloat) {
+        guard height > 1, abs(sectionsViewportHeight - height) > 0.5 else { return }
+        sectionsViewportHeight = height
     }
 
     /// 歌词栏拖动松手时走同一份插入。SwiftUI 若已经放下，这里不会再写一遍。
@@ -501,12 +584,15 @@ struct SongEditorView: View {
             dropY: location.y,
             targetMidY: targetHeight / 2
         ) else { return }
+        editUndo.record(.reorderSections, songs: [song])
         let byID = Dictionary(uniqueKeysWithValues: ordered.map { ($0.id, $0) })
-        for (i, id) in newIDs.enumerated() {
-            byID[id]?.order = i
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+            for (i, id) in newIDs.enumerated() {
+                byID[id]?.order = i
+            }
+            song.updatedAt = Date()
+            try? context.save()
         }
-        song.updatedAt = Date()
-        try? context.save()
     }
 
     /// 删除段落（来自 List 的 swipe-to-delete / 编辑模式）
@@ -525,6 +611,7 @@ struct SongEditorView: View {
         let message = L("将删除 %d 个段落").localized(with: toDelete.count)
         let title = toDelete.first.map { $0.marker } ?? ""
         guard DeleteConfirmator.confirm(title: title, message: message) else { return }
+        editUndo.record(.deleteSection, songs: [song])
 
         for section in toDelete {
             // 重新排序
@@ -542,6 +629,7 @@ struct SongEditorView: View {
         let message = L("将删除 %d 个段落").localized(with: 1)
         let title = section.marker
         guard DeleteConfirmator.confirm(title: title, message: message) else { return }
+        editUndo.record(.deleteSection, songs: [song])
         for s in song.orderedSections where s.order > section.order {
             s.order -= 1
         }
@@ -585,6 +673,7 @@ struct SongEditorView: View {
     // MARK: 操作
 
     private func addSection(typeName: String) {
+        editUndo.record(.addSection, songs: [song])
         let next = SongSection(order: song.orderedSections.count, typeName: typeName)
         next.song = song
         song.sections.append(next)
@@ -895,37 +984,21 @@ final class ReorderDragCenter: ObservableObject {
         var height: CGFloat
     }
 
+    /// 按下和松手认的是同一段：叠框时取更矮的，避免收起后的旧高度抢走拖动。
+    func rowUnderPointer(at screenPoint: NSPoint) -> UUID? {
+        sectionHit(at: screenPoint)?.id
+    }
+
     /// 只认横坐标落在段落列表里的行。缝隙归更近的那一段，仍用这一段的上下半。
     private func sectionHit(at screenPoint: NSPoint) -> SectionHit? {
-        let slack: CGFloat = 12
-        var best: (hit: SectionHit, distance: CGFloat, top: CGFloat)?
-        for (id, row) in sectionRows {
-            guard let view = row.view, let window = view.window else { continue }
+        let bands: [SectionDragMath.SectionRowBand] = sectionRows.compactMap { id, row in
+            guard let view = row.view, let window = view.window else { return nil }
             let rect = window.convertToScreen(view.convert(view.bounds, to: nil))
-            guard rect.width > 1, rect.height > 1 else { continue }
-            guard screenPoint.x >= rect.minX, screenPoint.x <= rect.maxX else { continue }
-            let localY = rect.maxY - screenPoint.y
-            let distance: CGFloat
-            if localY < 0 {
-                distance = -localY
-            } else if localY > rect.height {
-                distance = localY - rect.height
-            } else {
-                distance = 0
-            }
-            guard distance <= slack else { continue }
-            if let current = best {
-                let closer = distance < current.distance - 0.5
-                let tieUpper = abs(distance - current.distance) <= 0.5 && rect.maxY > current.top
-                if !closer && !tieUpper { continue }
-            }
-            best = (
-                SectionHit(id: id, localY: localY, height: rect.height),
-                distance,
-                rect.maxY
-            )
+            return SectionDragMath.SectionRowBand(id: id, rect: rect)
         }
-        return best?.hit
+        guard let id = SectionDragMath.sectionRowID(at: screenPoint, rows: bands) else { return nil }
+        guard let rect = bands.first(where: { $0.id == id })?.rect else { return nil }
+        return SectionHit(id: id, localY: rect.maxY - screenPoint.y, height: rect.height)
     }
 }
 
@@ -938,7 +1011,7 @@ struct SectionIDPayload: Codable, Transferable, Hashable {
     }
 }
 
-/// 歌词栏发起的拖动只写段落类型。不附带纯文本编号，避免被当成歌词。
+/// 段落重排只写段落类型。不附带纯文本编号，避免被当成歌词。
 final class SectionIDPasteboardWriter: NSObject, NSPasteboardWriting {
     let id: UUID
 
@@ -956,36 +1029,9 @@ final class SectionIDPasteboardWriter: NSObject, NSPasteboardWriting {
     }
 }
 
-/// 跟光标走的歌词栏缩影。只显示这段歌词正文，不是曲目行那种图标加标题。
-private struct SectionLyricsDragPreview: View {
-    let lyrics: String
-
-    var body: some View {
-        Text(lyrics)
-            .font(.system(size: 12))
-            .foregroundStyle(.primary)
-            .lineLimit(8)
-            .multilineTextAlignment(.leading)
-            .frame(width: 220, alignment: .topLeading)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .frame(minHeight: 72, alignment: .topLeading)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color(NSColor.textBackgroundColor))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color(NSColor.separatorColor), lineWidth: 1)
-            )
-            .allowsHitTesting(false)
-    }
-}
-
 // MARK: - 视图修饰符（v1.7.9 Beta+）
 
-/// v1.7.9 Beta+: 拖动开关开启时 —— 段落包一层 .draggable + .dropDestination（任意位置按住即可拖）
-/// 带蓝色横线 drop indicator + isDropTargeted 状态
+/// 文本框以外按住拖动才重排。正文、笔记、译文里的拖动只选字。
 struct DraggableSectionWrapper: View {
     let section: SongSection
     let languages: [String]
@@ -994,6 +1040,9 @@ struct DraggableSectionWrapper: View {
     let onHeaderControl: (SectionHeaderControl) -> Void
     @Binding var activeSectionID: UUID?
     @Binding var focusBodyOnNextSectionChange: Bool
+    let imagineBlocked: Bool
+    /// 滑开 Imagine / 删除，或 Imagine 处理中时，不再从这里起拖。
+    let reorderEnabled: Bool
     let onDrop: (SongSection, [UUID], CGPoint, CGFloat) -> Void
 
     @State private var isDropTargeted: Bool = false
@@ -1023,7 +1072,8 @@ struct DraggableSectionWrapper: View {
             activeSectionID: $activeSectionID,
             focusBodyOnNextSectionChange: $focusBodyOnNextSectionChange,
             sidePanel: $sidePanel,
-            onHeaderControl: onHeaderControl
+            onHeaderControl: onHeaderControl,
+            imagineBlocked: imagineBlocked
         )
         .contentShape(Rectangle())
         .background(
@@ -1039,8 +1089,13 @@ struct DraggableSectionWrapper: View {
             SectionReorderRowTracker(rowID: section.id)
                 .allowsHitTesting(false)
         }
-        .draggable(SectionIDPayload(id: section.id)) {
-            SectionLyricsDragPreview(lyrics: section.body)
+        .background {
+            SectionReorderDragCatcher(
+                sectionID: section.id,
+                lyrics: section.body,
+                enabled: reorderEnabled
+            )
+            .allowsHitTesting(false)
         }
         .dropDestination(for: SectionIDPayload.self) { items, location in
             let ids = items.map(\.id).filter { $0 != section.id }
@@ -1067,6 +1122,7 @@ struct DraggableSectionWrapper: View {
 }
 
 /// 拖动时登记这一段在屏幕上的位置。落点横条和松手都用它，不靠猜。
+/// 不要在 layout 里改这个视图的 frame，否则窗口会一直要求再排一次，直到崩溃。
 private struct SectionReorderRowTracker: NSViewRepresentable {
     var rowID: UUID
 
@@ -1096,6 +1152,234 @@ private struct SectionReorderRowTracker: NSViewRepresentable {
             lineCenter = center
             center.registerSectionRow(id: rowID, view: view)
         }
+    }
+}
+
+/// 文本框里的按下不重排。框外超过拖动阈值才开始段落拖动，点击仍交给原来的控件。
+private struct SectionReorderDragCatcher: NSViewRepresentable {
+    var sectionID: UUID
+    var lyrics: String
+    var enabled: Bool
+
+    func makeNSView(context: Context) -> SectionReorderDragCatcherView {
+        let view = SectionReorderDragCatcherView()
+        view.sectionID = sectionID
+        view.lyrics = lyrics
+        view.enabled = enabled
+        return view
+    }
+
+    func updateNSView(_ nsView: SectionReorderDragCatcherView, context: Context) {
+        nsView.sectionID = sectionID
+        nsView.lyrics = lyrics
+        nsView.enabled = enabled
+    }
+
+    static func dismantleNSView(_ nsView: SectionReorderDragCatcherView, coordinator: ()) {
+        nsView.teardown()
+    }
+}
+
+private final class SectionReorderDragCatcherView: NSView, NSDraggingSource {
+    var sectionID = UUID()
+    var lyrics = ""
+    var enabled = true
+
+    private var monitor: Any?
+    private var tracking = false
+    private var inTextBox = false
+    private var inControl = false
+    private var started = false
+    private var origin = NSPoint.zero
+    private static var dragOwner: ObjectIdentifier?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        install()
+    }
+
+    override func removeFromSuperview() {
+        teardown()
+        super.removeFromSuperview()
+    }
+
+    deinit {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+        }
+        if Self.dragOwner == ObjectIdentifier(self) {
+            Self.dragOwner = nil
+        }
+    }
+
+    func teardown() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+        tracking = false
+        if Self.dragOwner == ObjectIdentifier(self) {
+            Self.dragOwner = nil
+        }
+    }
+
+    private func install() {
+        teardown()
+        guard window != nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
+        ) { [weak self] event in
+            guard let self else { return event }
+            return self.handle(event)
+        }
+    }
+
+    private func handle(_ event: NSEvent) -> NSEvent? {
+        guard let window, event.window === window, !isHiddenOrHasHiddenAncestor else { return event }
+        switch event.type {
+        case .leftMouseDown:
+            tracking = false
+            inTextBox = false
+            inControl = false
+            started = false
+            guard enabled else { return event }
+            // 收起后旧的高框还会盖住下面的段，只认当前更贴合的那一段。
+            let screenPoint = window.convertPoint(toScreen: event.locationInWindow)
+            guard ReorderDragCenter.shared.rowUnderPointer(at: screenPoint) == sectionID else { return event }
+            Self.dragOwner = ObjectIdentifier(self)
+            tracking = true
+            origin = event.locationInWindow
+            inTextBox = Self.hitIsTextBox(window: window, event: event)
+            inControl = Self.hitIsControl(window: window, event: event)
+            return event
+        case .leftMouseDragged:
+            guard enabled, tracking, !started, Self.dragOwner == ObjectIdentifier(self) else { return event }
+            guard !inControl else { return event }
+            guard SectionDragMath.mapsPressToSectionReorder(inTextBox: inTextBox) else { return event }
+            let intent = SectionDragMath.sectionGestureIntent(
+                button: .primary,
+                translationX: event.locationInWindow.x - origin.x,
+                translationY: event.locationInWindow.y - origin.y,
+                ended: false
+            )
+            if intent == .reorder {
+                started = true
+                beginDrag(with: event)
+            }
+            return event
+        case .leftMouseUp:
+            if Self.dragOwner == ObjectIdentifier(self) {
+                Self.dragOwner = nil
+            }
+            tracking = false
+            inTextBox = false
+            inControl = false
+            started = false
+            return event
+        default:
+            return event
+        }
+    }
+
+    /// 正文、笔记、译文，以及临时文字框。这些区域里的拖动只选字。
+    private static func hitIsTextBox(window: NSWindow?, event: NSEvent) -> Bool {
+        guard let content = window?.contentView else { return false }
+        let point = content.convert(event.locationInWindow, from: nil)
+        var node: NSView? = content.hitTest(point)
+        while let current = node {
+            if current is NSTextView || current is NSTextField || current is PassthroughScrollView {
+                return true
+            }
+            node = current.superview
+        }
+        return false
+    }
+
+    /// 按钮自己处理按下。从按钮上拖动不开始段落重排。
+    private static func hitIsControl(window: NSWindow?, event: NSEvent) -> Bool {
+        guard let content = window?.contentView else { return false }
+        let point = content.convert(event.locationInWindow, from: nil)
+        var node: NSView? = content.hitTest(point)
+        while let current = node {
+            if current is NSControl { return true }
+            node = current.superview
+        }
+        return false
+    }
+
+    private func beginDrag(with event: NSEvent) {
+        let item = NSDraggingItem(pasteboardWriter: SectionIDPasteboardWriter(id: sectionID))
+        let image = reorderImage()
+        let point = convert(event.locationInWindow, from: nil)
+        item.setDraggingFrame(
+            NSRect(x: point.x + 8, y: point.y + 8, width: image.size.width, height: image.size.height),
+            contents: image
+        )
+        ReorderDragCenter.shared.beginSectionDrag(id: sectionID)
+        beginDraggingSession(with: [item], event: event, source: self)
+    }
+
+    func draggingSession(
+        _ session: NSDraggingSession,
+        sourceOperationMaskFor context: NSDraggingContext
+    ) -> NSDragOperation {
+        guard ReorderDragCenter.shared.isDraggingSection(sectionID) else { return [] }
+        return context == .outsideApplication ? [] : [.copy, .move]
+    }
+
+    func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
+        guard ReorderDragCenter.shared.isDraggingSection(sectionID) else { return }
+        ReorderDragCenter.shared.updateSectionClaim(screenPoint: screenPoint)
+    }
+
+    func draggingSession(
+        _ session: NSDraggingSession,
+        endedAt screenPoint: NSPoint,
+        operation: NSDragOperation
+    ) {
+        guard ReorderDragCenter.shared.isDraggingSection(sectionID) else { return }
+        ReorderDragCenter.shared.finishSectionDrag(screenPoint: screenPoint)
+    }
+
+    /// 跟光标走的歌词缩影。空歌词也留一个空框。
+    private func reorderImage() -> NSImage {
+        let limited = lyrics
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .prefix(8)
+            .joined(separator: "\n")
+        let font = NSFont.systemFont(ofSize: 12)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: NSColor.labelColor,
+            .paragraphStyle: paragraph,
+        ]
+        let textWidth: CGFloat = 200
+        let measured = (limited as NSString).boundingRect(
+            with: NSSize(width: textWidth, height: 200),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: attrs
+        )
+        let size = NSSize(width: 220, height: max(72, ceil(measured.height) + 16))
+        let image = NSImage(size: size)
+        image.lockFocus()
+        let rect = NSRect(origin: .zero, size: size)
+        NSColor.textBackgroundColor.setFill()
+        let path = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
+        path.fill()
+        NSColor.separatorColor.setStroke()
+        path.lineWidth = 1
+        path.stroke()
+        if !limited.isEmpty {
+            (limited as NSString).draw(
+                with: NSRect(x: 10, y: 8, width: textWidth, height: size.height - 16),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: attrs
+            )
+        }
+        image.unlockFocus()
+        return image
     }
 }
 
@@ -1131,13 +1415,15 @@ extension SongEditorView {
                             original: $0.original,
                             phonetic: $0.phonetic
                         )
-                    }
+                    },
+                    beatCount: section.beatCount
                 )
             }
         )
     }
 
     fileprivate func writeImagine(_ document: ImagineDocument, replaceAnnotations: Bool = false) {
+        editUndo.record(.imagineWrite, songs: [song])
         let languages = document.languages
             .split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -1160,6 +1446,7 @@ extension SongEditorView {
                 existing.body = snap.body
                 existing.translation = snap.translation
                 existing.notes = snap.notes
+                existing.beatCount = snap.beatCount
                 if replaceAnnotations {
                     replaceSectionAnnotations(existing, with: snap.annotations)
                 }
@@ -1177,6 +1464,7 @@ extension SongEditorView {
                     translation: snap.translation
                 )
                 applyImagineMarker(created, marker: snap.marker)
+                created.beatCount = snap.beatCount
                 created.song = song
                 song.sections.append(created)
                 if replaceAnnotations {
@@ -1287,14 +1575,16 @@ extension SongEditorView {
             imagineMessage = L("请先填写供应商网址和 API Key")
             return
         }
-        imagineTask?.cancel()
-        imagineBusy = true
-        imagineTask = Task {
+        let songID = song.id.uuidString
+        let flight: ImagineFlight = sectionID.map { .section($0.uuidString) } ?? .song
+        let session = imagineSession
+        session.begin(songID: songID, flight: flight) { [weak session] generation in
             let result = await ImagineAPI.send(request)
-            await MainActor.run {
-                imagineBusy = false
-                imagineTask = nil
-                if Task.isCancelled { return }
+            let cancelled = Task.isCancelled
+            guard let session else { return }
+            // 先核对是不是这一次请求。过期完成不能清掉新的遮罩和任务。
+            let decision = ImagineRunBook.finish(current: session.run, generation: generation)
+            session.settle(decision, cancelled: cancelled) {
                 switch result {
                 case .success(let text):
                     let outcome = ImagineWorkflow.applyResult(
@@ -1305,7 +1595,6 @@ extension SongEditorView {
                         keepCurrentFormat: keepCurrentFormat
                     )
                     if outcome.overreach {
-                        imagineTask?.cancel()
                         imagineMessage = L("段落Imagine不能改整首歌或其他段落")
                     } else if outcome.document == document {
                         imagineMessage = L("回复格式无法识别，没有改动歌词")
@@ -1322,9 +1611,7 @@ extension SongEditorView {
     }
 
     fileprivate func cancelImagine() {
-        imagineTask?.cancel()
-        imagineBusy = false
-        imagineTask = nil
+        imagineSession.cancel()
     }
 }
 
@@ -1423,13 +1710,13 @@ private struct ImagineDialog: View {
     }
 
     private var changeWarningTitle: String {
-        action == .furigana ? L("注音可能无法撤销或改错") : L("创意可能无法撤销或改错")
+        action == .furigana ? L("注音可以撤回") : L("创意可以撤回")
     }
 
     private var changeWarningMessage: String {
         action == .furigana
-            ? L("注音会改动读音，可能无法撤销或出现错误。确定要继续吗？")
-            : L("创意会改动歌词，可能无法撤销或出现错误。确定要继续吗？")
+            ? L("注音会改动读音，可以用 Command+Z 撤回。模型仍可能写错。确定要继续吗？")
+            : L("创意会改动歌词，可以用 Command+Z 撤回。模型仍可能写错。确定要继续吗？")
     }
 
     private func startImagine() {
@@ -1453,6 +1740,7 @@ private struct ExportDialog: View {
     @Binding var includeRuby: Bool
     @Binding var includeNotes: Bool
     @Binding var includeIdeas: Bool
+    @Binding var includeBeats: Bool
     let onExportFile: (SongExportOptions) -> Void
     let onCopyAll: () -> Void
     let onCancel: () -> Void
@@ -1465,7 +1753,8 @@ private struct ExportDialog: View {
             translation: includeTranslation,
             ruby: includeRuby,
             notes: includeNotes,
-            ideas: includeIdeas
+            ideas: includeIdeas,
+            beats: includeBeats
         )
     }
 
@@ -1489,6 +1778,7 @@ private struct ExportDialog: View {
                     Toggle(L("注音"), isOn: $includeRuby)
                     Toggle(L("段落笔记"), isOn: $includeNotes)
                     Toggle(L("灵感与设定"), isOn: $includeIdeas)
+                    Toggle(L("段落拍子数"), isOn: $includeBeats)
                     if !selectedOptions.includesAnything {
                         Text(L("至少勾选一项再导出"))
                             .font(.caption)
@@ -1520,6 +1810,52 @@ private struct ExportDialog: View {
     }
 }
 
+/// Imagine 挂在窗口上。编辑器按歌曲重建时，遮罩和 Command-Esc 还在这一次请求上。
+@MainActor
+final class ImagineSession: ObservableObject {
+    @Published private(set) var run: ImagineRun?
+    private var task: Task<Void, Never>?
+    private let cancelMonitor = ImagineCancelMonitor()
+
+    func begin(songID: String, flight: ImagineFlight, work: @escaping @MainActor (Int) async -> Void) {
+        task?.cancel()
+        let started = ImagineRunBook.start(previous: run, songID: songID, flight: flight)
+        run = started
+        cancelMonitor.start { [weak self] in
+            self?.cancel()
+        }
+        let generation = started.generation
+        task = Task { @MainActor in
+            await work(generation)
+        }
+    }
+
+    /// 过期的一代直接返回，不碰当前任务，也不写回。
+    func settle(_ decision: (run: ImagineRun?, mayWrite: Bool), cancelled: Bool, write: () -> Void) {
+        guard decision.mayWrite else { return }
+        run = decision.run
+        task = nil
+        if !ImagineRunBook.isRunning(run: run, songID: run?.songID ?? "") {
+            cancelMonitor.stop()
+        }
+        if !cancelled {
+            write()
+        }
+    }
+
+    func cancel() {
+        task?.cancel()
+        // 代数留在 run 里。下一次 begin 会接着加，不会再发成 1。
+        run = ImagineRunBook.cancel(current: run)
+        task = nil
+        cancelMonitor.stop()
+    }
+
+    deinit {
+        cancelMonitor.stop()
+    }
+}
+
 final class ImagineCancelMonitor: ObservableObject {
     private var token: Any?
 
@@ -1544,6 +1880,15 @@ final class ImagineCancelMonitor: ObservableObject {
     }
 }
 
+/// Imagine 处理中盖住这一段。浅红色，挡住段内的点击和拖动。
+struct ImagineBusyMask: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .fill(Color.red.opacity(0.16))
+            .allowsHitTesting(true)
+    }
+}
+
 /// 右键按住再拖，把段落滑开，露出左边的 Imagine 和右边的删除。
 /// 左键拖动不走这里，交给里面的重排。只点右键、不拖，仍是段落菜单。
 struct SwipeDeleteSectionWrapper: View {
@@ -1556,6 +1901,7 @@ struct SwipeDeleteSectionWrapper: View {
     @Binding var focusBodyOnNextSectionChange: Bool
     let onDelete: () -> Void
     let onImagine: () -> Void
+    let imagineBlocked: Bool
     let onDrop: (SongSection, [UUID], CGPoint, CGFloat) -> Void
 
     @State private var offsetX: CGFloat = 0
@@ -1579,6 +1925,7 @@ struct SwipeDeleteSectionWrapper: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.leading, 5)
+                .disabled(imagineBlocked)
                 .accessibilityLabel(L("段落Imagine"))
                 Spacer(minLength: 0)
                 Button(role: .destructive, action: onDelete) {
@@ -1591,6 +1938,7 @@ struct SwipeDeleteSectionWrapper: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.trailing, 5)
+                .disabled(imagineBlocked)
             }
 
             // 上层：段落内容。左键拖动重排；右键拖动才把这一层推开。
@@ -1602,19 +1950,27 @@ struct SwipeDeleteSectionWrapper: View {
                 onHeaderControl: onHeaderControl,
                 activeSectionID: $activeSectionID,
                 focusBodyOnNextSectionChange: $focusBodyOnNextSectionChange,
+                imagineBlocked: imagineBlocked,
+                reorderEnabled: offsetX == 0 && !imagineBlocked,
                 onDrop: onDrop
             )
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(NSColor.textBackgroundColor))
             .offset(x: offsetX)
-            // 按钮展开时禁用内容交互，才能点到 Imagine 和删除
-            .allowsHitTesting(offsetX == 0)
+            // 按钮展开时禁用内容交互，才能点到 Imagine 和删除。处理中整段都不接收操作。
+            .allowsHitTesting(offsetX == 0 && !imagineBlocked)
+        }
+        .overlay {
+            if imagineBlocked {
+                ImagineBusyMask()
+            }
         }
         .clipped()
         .contentShape(Rectangle())
         .background {
             SectionRightDragCatcher(
                 onTranslation: { dx in
+                    guard !imagineBlocked else { return }
                     NSApp.keyWindow?.makeFirstResponder(nil)
                     let newOffset = startOffsetX + dx
                     withAnimation(.interactiveSpring()) {
@@ -1622,6 +1978,7 @@ struct SwipeDeleteSectionWrapper: View {
                     }
                 },
                 onFinish: { intent in
+                    guard !imagineBlocked else { return }
                     guard intent == .revealImagine || intent == .revealDelete else { return }
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
                         if offsetX > actionWidth / 2 {

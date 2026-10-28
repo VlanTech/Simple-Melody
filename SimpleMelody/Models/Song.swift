@@ -126,6 +126,8 @@ final class SongSection {
     var body: String
     /// 是否折叠
     var isCollapsed: Bool
+    /// 这一段有多少拍。0 表示还没设，显示和打拍时按一小节。
+    var beatCount: Int = 0
 
     @Relationship(deleteRule: .cascade, inverse: \PronunciationAnnotation.section)
     var annotations: [PronunciationAnnotation] = []

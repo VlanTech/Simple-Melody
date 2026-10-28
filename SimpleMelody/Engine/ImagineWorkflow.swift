@@ -13,6 +13,67 @@ enum ImagineScope: Equatable {
     case song
 }
 
+/// Imagine 请求进行中时，哪些段落要挡住。空闲谁都不挡；整首歌则每一段都挡。
+enum ImagineFlight: Equatable {
+    case idle
+    case section(String)
+    case song
+
+    func blocks(sectionID: String) -> Bool {
+        switch self {
+        case .idle:
+            return false
+        case .song:
+            return true
+        case .section(let id):
+            return id == sectionID
+        }
+    }
+}
+
+/// 一次正在进行的 Imagine。generation 用来认出过期的完成回调。
+struct ImagineRun: Equatable {
+    var generation: Int
+    var songID: String
+    var flight: ImagineFlight
+}
+
+/// 纯判断：哪一次请求还能写回、还挡着哪一段。测试直接调用。
+enum ImagineRunBook {
+    static func start(previous: ImagineRun?, songID: String, flight: ImagineFlight) -> ImagineRun {
+        ImagineRun(
+            generation: (previous?.generation ?? 0) + 1,
+            songID: songID,
+            flight: flight
+        )
+    }
+
+    /// 只有还在飞、代数也对得上才可以写回。写完或取消都留下代数，避免下一次又从 1 开始。
+    static func finish(current: ImagineRun?, generation: Int) -> (run: ImagineRun?, mayWrite: Bool) {
+        guard let current, current.generation == generation, current.flight != .idle else {
+            return (current, false)
+        }
+        return (ImagineRun(generation: current.generation, songID: current.songID, flight: .idle), true)
+    }
+
+    /// 收起遮罩，但保留代数。被取消的请求还可能晚到，不能跟下一次用同一个号。
+    static func cancel(current: ImagineRun?) -> ImagineRun? {
+        guard let current else { return nil }
+        return ImagineRun(generation: current.generation, songID: current.songID, flight: .idle)
+    }
+
+    /// 别的歌的请求不挡这一首。
+    static func blocks(run: ImagineRun?, songID: String, sectionID: String) -> Bool {
+        guard let run, run.songID == songID else { return false }
+        return run.flight.blocks(sectionID: sectionID)
+    }
+
+    static func isRunning(run: ImagineRun?, songID: String) -> Bool {
+        guard let run, run.songID == songID else { return false }
+        return run.flight != .idle
+    }
+}
+
 struct ImagineRuby: Equatable {
     var rangeStart: Int
     var rangeLength: Int
@@ -27,6 +88,8 @@ struct ImagineSection: Equatable {
     var translation: String
     var notes: String
     var annotations: [ImagineRuby] = []
+    /// 0 表示还没设。写词时按歌曲节拍收成整小节。
+    var beatCount: Int = 0
 }
 
 struct ImagineIdea: Equatable {
@@ -62,7 +125,7 @@ enum ImagineWorkflow {
             只翻译 Lyrics 下面的歌词正文。Notes 不是歌词，禁止把笔记翻译进 Translation，也禁止把笔记抄进 Lyrics。
             Ruby / 注音不是歌词。禁止把 汉字｜读音 写进 Translation 或 Lyrics，也不要翻译注音本身。
             Lyrics 为空或只有空白的段落不要出现在回复里，不要为它编造译文。
-            禁止输出 Notes、Lyrics、Ruby、Language、BPM、Key、Beat。译文只能写在 Translation 下面，禁止把译文写进 Notes。
+            禁止输出 Notes、Lyrics、Ruby、Language、BPM、Key、Beat、Beats。译文只能写在 Translation 下面，禁止把译文写进 Notes。
             只按下面的字段回复，不要加开场白或解释。每个要翻译的段落单独一块，字段名必须独占一行：
             Section: <原样抄写段落编号>
             Translation:
@@ -73,8 +136,9 @@ enum ImagineWorkflow {
             return """
             你是歌词作者。请按给出的歌曲信息写可演唱的词，句长和格律要适合这首歌，语气与已有内容相称。
             用户提示词优先于本节的风格说明。没有用户提示词时，不要自己编造额外要求，只根据给出的歌曲信息来写。
+            每一段有拍数 Beats。Lyrics 里能唱出来的音节数必须正好等于这一段的 Beats，词和拍子对齐。标点、空格、注音、译文、笔记不算。一个汉字、一个假名或一个韩文音节算 1，英文单词按连续元音分成音节。Beats 是正整数，并且是歌曲 Beat 分子的倍数。BeatsLocked 为 yes 时不要改拍数，把词写进已有拍数；为 no 且这段还没有歌词时，可以按整小节选更长的拍数并输出 Beats。已有歌词而 BeatsLocked 为 no 时，沿用给出的 Beats，除非用户要求改拍数。
             全曲任务：每个段落单独一块，按顺序输出，不要把全部歌词写进同一个 Lyrics。
-            段落任务：会收到整首歌作文风参考。只输出指定的那一个 Section。禁止输出 Title、Language、BPM、Key、Beat，禁止输出其他段落，禁止输出 Idea。
+            段落任务：会收到整首歌作文风参考。只输出指定的那一个 Section。禁止输出 Title、Language、BPM、Key、Beat，禁止输出其他段落，禁止输出 Idea。Beats 只写这一段的拍数，不要写成歌曲节拍。
             Title 是歌名，必须写在 Title 字段，禁止把歌名写进 Idea。
             Title、Language、BPM、Key、Beat 当前空白时必须补上并遵循格式。已有且没有修改必要的字段整项省略，以缩短回复、减少出错。有必要改时即使提示词没点名也要输出。
             Lyrics 只放歌词，Translation 只放译文，Notes 只放创作备注。Ruby 只放注音，一行一对 汉字｜读音。禁止把歌词或译文写进 Notes，禁止把译文或注音写进 Lyrics。改词后旧注音作废，须按新词重写 Ruby。
@@ -92,6 +156,7 @@ enum ImagineWorkflow {
             <这一条灵感或设定>
             Section: <原样抄写编号，或从 1 起的顺序号>
             Marker: <[Verse] [Chorus] [Bridge] 等；按这段在歌里的位置写。不要写成 [custom]，除非没有对应类型>
+            Beats: <这一段的拍数>
             Lyrics:
             <这一段的歌词>
             Translation:
@@ -107,7 +172,7 @@ enum ImagineWorkflow {
             用户提示词优先于本节的注音说明。没有用户提示词时，按给出的歌词、笔记和灵感注音。
             读音规则：默认只用平假名。每个汉字或连续汉字词只给一个读音，禁止候选（禁止 し/よん 这种写法），禁止罗马字、汉字、数字、空格、斜杠和其他符号。唯一例外：当灵感、笔记或歌词情景表明这是义训或特殊熟字训时，才允许片假名和长音符号，例如 即視感｜デジャヴ、黃金週｜ゴールデンウィーク。普通音读、训读仍用平假名，禁止把 東京 写成 トウキョウ。
             只标汉字本身。不要把汉字旁边已经写出的送假名、假名或其他原文再写进读音。例如 負けず 写成 負｜ま，不要写成 負｜まけず。连续汉字合成一组；被假名分开的汉字分开标，例如 負けず劣らず 写成 負｜ま 和 劣｜おと。
-            输出约定：不要开场白，不要解释。禁止输出 Lyrics、Translation、Notes、Title、Idea、Language、BPM、Key、Beat。
+            输出约定：不要开场白，不要解释。禁止输出 Lyrics、Translation、Notes、Title、Idea、Language、BPM、Key、Beat、Beats。
             用户消息会按演唱顺序列出每一段，并给出 Index。你必须为列出的每一段各写一块：一段一块，不得漏段，不得把多段注音合并进第一块。Section 行写该段的 Index（1、2、3…），或抄写该段的 Section 编号。某一段没有汉字时，仍然要输出该段的 Section 块，Ruby 下留空。
             字段名必须独占一行：
             Section: <Index 或原编号>
@@ -184,13 +249,13 @@ enum ImagineWorkflow {
                 lines.append("目标语言: \(language)")
                 lines.append("禁止输出 Notes、Lyrics。译文只写在 Translation 下面。")
                 let index = document.sections.firstIndex(where: { sameID($0.id, id) }) ?? 0
-                lines.append(contentsOf: sectionBlock(section, includeNotes: false, index: index))
+                lines.append(contentsOf: sectionBlock(section, includeNotes: false, index: index, meter: document.beat, lockFlag: false))
             } else if action == .furigana {
                 lines.append(contentsOf: songContext(document))
                 lines.append("只给这一段歌词里的汉字注音。禁止输出其他段落。")
-                lines.append("禁止输出 Title、Language、BPM、Key、Beat、Idea、Lyrics、Translation、Notes。")
+                lines.append("禁止输出 Title、Language、BPM、Key、Beat、Beats、Idea、Lyrics、Translation、Notes。")
                 let index = document.sections.firstIndex(where: { sameID($0.id, id) }) ?? 0
-                lines.append(contentsOf: sectionBlock(section, includeNotes: true, index: index))
+                lines.append(contentsOf: sectionBlock(section, includeNotes: true, index: index, meter: document.beat, lockFlag: false))
             } else {
                 lines.append(contentsOf: songContext(document))
                 lines.append("这是段落任务。全文仅作文风参考，只返回当前这一段以保持文风一致。")
@@ -199,7 +264,7 @@ enum ImagineWorkflow {
                     if sameID(item.id, id) {
                         lines.append("Target section: \(item.id)")
                     }
-                    lines.append(contentsOf: sectionBlock(item, includeNotes: true, index: index))
+                    lines.append(contentsOf: sectionBlock(item, includeNotes: true, index: index, meter: document.beat, lockFlag: true))
                 }
             }
         case .song:
@@ -208,10 +273,10 @@ enum ImagineWorkflow {
                 let sections = document.sections.filter(hasLyrics)
                 if sections.isEmpty { return nil }
                 lines.append(contentsOf: songContext(document))
-                lines.append("只给各段歌词里的汉字注音。禁止输出 Title、Language、BPM、Key、Beat、Idea、Lyrics、Translation、Notes。")
+                lines.append("只给各段歌词里的汉字注音。禁止输出 Title、Language、BPM、Key、Beat、Beats、Idea、Lyrics、Translation、Notes。")
                 lines.append("共 \(sections.count) 段，必须输出 \(sections.count) 个 Section 块。Section 行写 1 到 \(sections.count)，或抄写下面的编号。每一段都要有 Ruby，不要只做第一段。")
                 for section in document.sections.enumerated() where hasLyrics(section.element) {
-                    lines.append(contentsOf: sectionBlock(section.element, includeNotes: true, index: section.offset))
+                    lines.append(contentsOf: sectionBlock(section.element, includeNotes: true, index: section.offset, meter: document.beat, lockFlag: false))
                 }
             } else {
                 if action == .translate {
@@ -224,7 +289,7 @@ enum ImagineWorkflow {
                         lines.append("Keep format: yes")
                         lines.append("按现有段落顺序每段一块，Section 编号原样抄写或写 1、2、3，不要增删段落，不要把全部歌词写进同一个 Lyrics。")
                         for (index, section) in document.sections.enumerated() {
-                            lines.append(contentsOf: sectionBlock(section, includeNotes: true, index: index))
+                            lines.append(contentsOf: sectionBlock(section, includeNotes: true, index: index, meter: document.beat, lockFlag: true))
                         }
                         for idea in document.ideaItems {
                             lines.append(contentsOf: ideaBlock(idea))
@@ -239,7 +304,7 @@ enum ImagineWorkflow {
                     let sections = document.sections.filter(hasLyrics)
                     if sections.isEmpty { return nil }
                     for (index, section) in document.sections.enumerated() where hasLyrics(section) {
-                        lines.append(contentsOf: sectionBlock(section, includeNotes: false, index: index))
+                        lines.append(contentsOf: sectionBlock(section, includeNotes: false, index: index, meter: document.beat, lockFlag: false))
                     }
                 }
             }
@@ -252,6 +317,7 @@ enum ImagineWorkflow {
             } else {
                 lines.append("若写成日语，默认给汉字注音并输出 Ruby。不是日语则不要输出 Ruby。")
             }
+            lines.append("写词和拍数对齐：每一段 Lyrics 的演唱音节数必须等于该段 Beats。")
         }
         if !prompt.isEmpty {
             lines.append("用户提示词:")
@@ -381,6 +447,15 @@ enum ImagineWorkflow {
                 )
                 if nextRuby != updated.sections[index].annotations {
                     updated.sections[index].annotations = nextRuby
+                    wrote = true
+                }
+                if let nextBeats = nextBeatCount(
+                    previous: updated.sections[index].beatCount,
+                    declared: fields.beats,
+                    meter: updated.beat,
+                    lyrics: updated.sections[index].body
+                ), nextBeats != updated.sections[index].beatCount {
+                    updated.sections[index].beatCount = nextBeats
                     wrote = true
                 }
             case .furigana:
@@ -629,6 +704,15 @@ enum ImagineWorkflow {
                     updated.sections[index].annotations = nextRuby
                     wrote = true
                 }
+                if let nextBeats = nextBeatCount(
+                    previous: updated.sections[index].beatCount,
+                    declared: fields.beats,
+                    meter: document.beat,
+                    lyrics: updated.sections[index].body
+                ), nextBeats != updated.sections[index].beatCount {
+                    updated.sections[index].beatCount = nextBeats
+                    wrote = true
+                }
             }
             return (updated, wrote)
         }
@@ -645,6 +729,15 @@ enum ImagineWorkflow {
             let original = document.sections.first { sameID($0.id, id) }
             let body = fields.lyrics ?? ""
             let lyricsChanged = body != (original?.body ?? "")
+            let previousBeats = original?.beatCount ?? 0
+            let beatCount = nextBeatCount(
+                previous: previousBeats,
+                declared: fields.beats,
+                meter: document.beat,
+                lyrics: body
+            ) ?? (previousBeats > 0
+                ? SectionDragMath.alignedSectionBeatCount(stored: previousBeats, meter: document.beat)
+                : 0)
             placed.append(
                 ImagineSection(
                     id: id,
@@ -657,7 +750,8 @@ enum ImagineWorkflow {
                         lyrics: body,
                         previous: original?.annotations ?? [],
                         lyricsChanged: lyricsChanged
-                    )
+                    ),
+                    beatCount: beatCount
                 )
             )
             wrote = true
@@ -786,6 +880,16 @@ enum ImagineWorkflow {
             || section.translation.trimmedNonEmpty != nil
     }
 
+    /// 回复里写了 Beats 就收下并对齐拍号。没写时，已设过的拍数保持不变；没设过则按新词向上收到整小节。
+    private static func nextBeatCount(previous: Int, declared: Int?, meter: String, lyrics: String) -> Int? {
+        if let declared, declared > 0 {
+            return SectionDragMath.alignedSectionBeatCount(stored: declared, meter: meter)
+        }
+        if previous > 0 { return nil }
+        guard lyrics.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { return nil }
+        return SectionDragMath.lyricBeatTarget(stored: 0, meter: meter, lyrics: lyrics)
+    }
+
     /// 翻译只认 Translation；若模型误把译文写在 Notes 下，仍写入译文栏，不写入笔记。
     private static func translationText(_ fields: ParsedSection) -> String? {
         if let translation = fields.translation?.trimmedNonEmpty {
@@ -879,14 +983,29 @@ enum ImagineWorkflow {
         return nil
     }
 
-    private static func sectionBlock(_ section: ImagineSection, includeNotes: Bool, index: Int) -> [String] {
+    private static func sectionBlock(
+        _ section: ImagineSection,
+        includeNotes: Bool,
+        index: Int,
+        meter: String,
+        lockFlag: Bool
+    ) -> [String] {
+        let target = SectionDragMath.lyricBeatTarget(
+            stored: section.beatCount,
+            meter: meter,
+            lyrics: section.body
+        )
         var lines = [
             "Section: \(section.id)",
             "Index: \(index + 1)",
             "Marker: \(section.marker)",
-            "Lyrics:",
-            section.body,
+            "Beats: \(target)",
         ]
+        if lockFlag {
+            lines.append("BeatsLocked: \(section.beatCount > 0 ? "yes" : "no")")
+        }
+        lines.append("Lyrics:")
+        lines.append(section.body)
         if !section.translation.isEmpty {
             lines.append("Translation:")
             lines.append(section.translation)
@@ -922,6 +1041,7 @@ enum ImagineWorkflow {
         var notes: String?
         var ruby: String?
         var marker: String?
+        var beats: Int?
     }
 
     private struct ParsedIdea {
@@ -930,7 +1050,7 @@ enum ImagineWorkflow {
     }
 
     private enum Field {
-        case title, language, bpm, key, beat, lyrics, translation, notes, ruby, marker, ideaType, ideaContent
+        case title, language, bpm, key, beat, beats, lyrics, translation, notes, ruby, marker, ideaType, ideaContent
     }
 
     private static func parse(_ reply: String) -> ParsedReply {
@@ -957,7 +1077,7 @@ enum ImagineWorkflow {
                 if !text.isEmpty { parsed.musicalKey = text }
             case .beat:
                 if !text.isEmpty { parsed.beat = text }
-            case .lyrics, .translation, .notes, .ruby, .marker:
+            case .lyrics, .translation, .notes, .ruby, .marker, .beats:
                 guard let id = currentID else { return }
                 var section = parsed.sections[id] ?? ParsedSection()
                 switch field {
@@ -966,6 +1086,8 @@ enum ImagineWorkflow {
                 case .notes: section.notes = text
                 case .ruby: section.ruby = text
                 case .marker: section.marker = text
+                case .beats:
+                    if let count = Int(text), count > 0 { section.beats = count }
                 default: break
                 }
                 parsed.sections[id] = section
@@ -1020,6 +1142,9 @@ enum ImagineWorkflow {
                 case "Beat":
                     field = .beat
                     buffer = rest
+                case "Beats":
+                    field = .beats
+                    buffer = rest
                 case "Lyrics":
                     field = .lyrics
                     buffer = rest
@@ -1067,6 +1192,8 @@ enum ImagineWorkflow {
             ("Language", ["Language:"]),
             ("BPM", ["BPM:"]),
             ("Key", ["Key:"]),
+            ("BeatsLocked", ["BeatsLocked:"]),
+            ("Beats", ["Beats:", "拍数:", "拍數:", "拍子数:", "拍子數:"]),
             ("Beat", ["Beat:"]),
             ("Ruby", ["Ruby:", "注音:", "Furigana:"]),
             ("Marker", ["Marker:", "标记:", "標記:"]),

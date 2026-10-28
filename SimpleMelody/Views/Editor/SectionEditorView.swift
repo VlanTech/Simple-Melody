@@ -7,6 +7,7 @@ import AppKit
 
 struct SectionEditorView: View {
     @Environment(\.modelContext) private var context
+    @EnvironmentObject private var editUndo: SongEditUndoCenter
     @Bindable var section: SongSection
     /// 歌曲支持的语言列表（用于注音等语言相关逻辑）
     let languages: [String]
@@ -27,6 +28,8 @@ struct SectionEditorView: View {
     @Binding var sidePanel: SectionSidePanel
     /// 笔记 / 译文 / 折叠。Command 是否按住由调用方读取。
     let onHeaderControl: (SectionHeaderControl) -> Void
+    /// Imagine 正在处理这一段时，段内不再接收操作。
+    let imagineBlocked: Bool
     @State private var showTypePicker: Bool = false
     /// v1.7.1: 闪烁状态（跳转后临时高亮，800ms 后自动消失）
     @State private var isFlashing: Bool = false
@@ -80,11 +83,18 @@ struct SectionEditorView: View {
         .contentShape(Rectangle())
         // 点按和拖动同时认。独占的点按会把外层段落拖动吃掉。
         .simultaneousGesture(TapGesture().onEnded {
+            guard !imagineBlocked else { return }
             if activeSectionID != section.id {
                 focusBodyOnNextSectionChange = true
                 activeSectionID = section.id
             }
         })
+        .disabled(imagineBlocked)
+        .overlay {
+            if imagineBlocked {
+                ImagineBusyMask()
+            }
+        }
         // v1.7.2: 只有"我刚刚被设为激活"的那一段才闪烁（不再所有段落一起闪）
         .onChange(of: activeSectionID) { oldValue, newValue in
             let wasMine = (oldValue == section.id)
@@ -161,6 +171,9 @@ struct SectionEditorView: View {
                     currentType: section.typeName,
                     currentCustom: section.customName,
                     onPick: { name in
+                        if name != section.typeName {
+                            editUndo.record(.editSectionType, songs: [section.song].compactMap { $0 })
+                        }
                         section.typeName = name
                         let p = SectionTypePreset.find(named: name)
                         if let p {
@@ -173,6 +186,7 @@ struct SectionEditorView: View {
                         showTypePicker = false
                     },
                     onCustom: { custom in
+                        editUndo.record(.editSectionType, songs: [section.song].compactMap { $0 })
                         section.typeName = "Custom"
                         section.customName = custom
                         section.marker = "[\(custom)]"
@@ -216,7 +230,7 @@ struct SectionEditorView: View {
                     .imageScale(.small)
                     .foregroundStyle(Color.primary.opacity(0.4))
                     .frame(width: 22, height: 28)
-                    .help(L("长按段落任意位置可拖动重排"))
+                    .help(L("长按段落空白处可拖动重排，正文框里拖动只选字"))
 
                 // 译文开关（在笔记左侧；与笔记互斥展开，同一套伸缩动画）
                 Button {
@@ -361,7 +375,11 @@ struct SectionEditorView: View {
                 text: $section.notes,
                 isFocused: .constant(false),
                 fontSize: 13,
-                minHeight: max(120, lyricsEditorHeight + 20)
+                minHeight: max(120, lyricsEditorHeight + 20),
+                onEditingSessionEnd: { before in
+                    commitSectionText(.notes, before: before)
+                },
+                dropsFieldUndoOnSessionEnd: true
             )
             .background(
                 RoundedRectangle(cornerRadius: 8)
@@ -391,7 +409,11 @@ struct SectionEditorView: View {
                 text: $section.translation,
                 isFocused: .constant(false),
                 fontSize: 13,
-                minHeight: max(120, lyricsEditorHeight + 20)
+                minHeight: max(120, lyricsEditorHeight + 20),
+                onEditingSessionEnd: { before in
+                    commitSectionText(.translation, before: before)
+                },
+                dropsFieldUndoOnSessionEnd: true
             )
             .background(
                 RoundedRectangle(cornerRadius: 8)
@@ -415,6 +437,7 @@ struct SectionEditorView: View {
             orderedIDs: ordered.map(\.id),
             movingID: section.id
         ) else { return }
+        editUndo.record(.reorderSections, songs: [song])
         let byID = Dictionary(uniqueKeysWithValues: ordered.map { ($0.id, $0) })
         withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
             for (index, id) in newIDs.enumerated() {
@@ -426,6 +449,7 @@ struct SectionEditorView: View {
 
     private func duplicate() {
         guard let song = section.song else { return }
+        editUndo.record(.duplicateSection, songs: [song])
         let copy = SongSection(
             order: section.order + 1,
             typeName: section.typeName,
@@ -438,6 +462,7 @@ struct SectionEditorView: View {
         copy.song = song
         copy.marker = section.marker
         copy.colorHex = section.colorHex
+        copy.beatCount = section.beatCount
         // 重新排序后面的段落
         for s in song.orderedSections where s.order > section.order {
             s.order += 1
@@ -446,12 +471,27 @@ struct SectionEditorView: View {
         try? context.save()
     }
 
+    /// 离开笔记或译文，或收起那一栏时记一笔。输入过程中仍先撤回这次打字。
+    private func commitSectionText(_ field: SongFieldUndo.SectionTextField, before: String) {
+        guard let song = section.song else { return }
+        let current = SongUndoSnapshot.capture(song)
+        guard let snapshot = SongFieldUndo.committedSectionText(
+            current: current,
+            sectionID: section.id.uuidString,
+            field: field,
+            before: before
+        ) else { return }
+        let action: SongEditAction = field == .notes ? .editSectionNotes : .editSectionTranslation
+        editUndo.recordRestore(action, snapshot: snapshot)
+    }
+
     private func delete() {
         guard let song = section.song else { return }
         // 删除前确认
         let title = section.displayName
         let message = L("将删除段落") + "「\(section.marker)」"
         guard DeleteConfirmator.confirm(title: title, message: message) else { return }
+        editUndo.record(.deleteSection, songs: [song])
         // 重新排序
         for s in song.orderedSections where s.order > section.order {
             s.order -= 1

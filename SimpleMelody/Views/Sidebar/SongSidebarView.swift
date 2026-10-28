@@ -10,6 +10,7 @@ struct SongSidebarView: View {
     private static let rootReorderGroup = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
 
     @Environment(\.modelContext) private var context
+    @EnvironmentObject private var editUndo: SongEditUndoCenter
     @Binding var selectedSongIDs: Set<UUID>
     @StateObject private var reorderLine = SongReorderLineState()
     /// v1.7.9 Delta+: 排序 + 搜索状态由 ContentView 持有（保证切歌方向判定和 UI 显示顺序一致）
@@ -425,10 +426,12 @@ struct SongSidebarView: View {
         section.song = new
         new.sections.append(section)
         try? context.save()
+        editUndo.recordCreated(.createSong, songs: [new])
         selectedSongIDs = [new.id]
     }
 
     private func addSection(to song: Song) {
+        editUndo.record(.addSection, songs: [song])
         let next = SongSection(order: song.orderedSections.count, typeName: "Verse")
         next.song = song
         song.sections.append(next)
@@ -531,6 +534,7 @@ struct SongSidebarView: View {
             copy.sections.append(newSection)
         }
         try? context.save()
+        editUndo.recordCreated(.duplicateSong, songs: [copy])
     }
 
     /// v1.5: 删除歌曲 = 移到回收站（v1.5.2：支持批量）
@@ -550,6 +554,7 @@ struct SongSidebarView: View {
 
         guard DeleteConfirmator.confirm(title: title, message: message) else { return }
         guard let trash = SongFolder.fetchTrashFolder(context: context) else { return }
+        editUndo.record(.moveSongToTrash, songs: list)
 
         let idsToRemove = Set(list.map { $0.id })
         for song in list {
@@ -563,6 +568,7 @@ struct SongSidebarView: View {
     }
 
     private func restoreFromTrash(_ list: [Song]) {
+        editUndo.record(.restoreSongFromTrash, songs: list)
         for song in list {
             song.folder = nil
         }
@@ -588,6 +594,7 @@ struct SongSidebarView: View {
 
     /// 把歌曲移到指定文件夹
     private func moveSongsToFolder(_ list: [Song], folder: SongFolder) {
+        editUndo.record(.moveSongToFolder, songs: list)
         for song in list {
             song.folder = folder
         }
@@ -613,6 +620,7 @@ struct SongSidebarView: View {
 
         let folder = SongFolder(name: name, sortOrder: folders.count)
         context.insert(folder)
+        editUndo.record(.moveSongToFolder, songs: songs)
         for song in songs {
             song.folder = folder
         }
@@ -682,6 +690,7 @@ struct SongSidebarView: View {
     }
 
     private func moveToRoot(_ list: [Song]) {
+        editUndo.record(.moveSongToFolder, songs: list)
         for song in list {
             song.folder = nil
         }
@@ -733,6 +742,13 @@ struct SongSidebarView: View {
             targetMidY: targetMidY
         )
         if moved == orderedIDs && incoming.isEmpty { return }
+        var seen = Set<UUID>()
+        var touched: [Song] = []
+        for song in siblings + dragged where seen.insert(song.id).inserted {
+            touched.append(song)
+        }
+        let changesFolder = dragged.contains { $0.folder?.id != folder?.id }
+        editUndo.record(changesFolder ? .moveSongToFolder : .reorderSongs, songs: touched)
         var byID: [UUID: Song] = [:]
         for song in siblings { byID[song.id] = song }
         for song in dragged { byID[song.id] = song }
@@ -759,6 +775,12 @@ struct SongSidebarView: View {
         let dragged = draggedIDs.compactMap { findSong($0) }
         guard !dragged.isEmpty else { return }
         let existing = folder.orderedSongs.sorted { $0.sortOrder < $1.sortOrder }
+        var seen = Set<UUID>()
+        var touched: [Song] = []
+        for song in existing + dragged where seen.insert(song.id).inserted {
+            touched.append(song)
+        }
+        editUndo.record(.moveSongToFolder, songs: touched)
         for song in dragged {
             song.folder = folder
         }
@@ -797,6 +819,7 @@ struct SongSidebarView: View {
         }
         guard let idx = siblings.firstIndex(where: { $0.id == song.id }), idx > 0 else { return }
         let prev = siblings[idx - 1]
+        editUndo.record(.reorderSongs, songs: [song, prev])
         let tmp = song.sortOrder
         song.sortOrder = prev.sortOrder
         prev.sortOrder = tmp
@@ -812,6 +835,7 @@ struct SongSidebarView: View {
         }
         guard let idx = siblings.firstIndex(where: { $0.id == song.id }), idx < siblings.count - 1 else { return }
         let next = siblings[idx + 1]
+        editUndo.record(.reorderSongs, songs: [song, next])
         let tmp = song.sortOrder
         song.sortOrder = next.sortOrder
         next.sortOrder = tmp
@@ -847,6 +871,7 @@ struct SongSidebarView: View {
 
 private struct FolderSection: View {
     @Environment(\.modelContext) private var context
+    @EnvironmentObject private var editUndo: SongEditUndoCenter
     @Bindable var folder: SongFolder
     @Binding var selectedSongIDs: Set<UUID>
     let currentSelection: [Song]
@@ -972,6 +997,7 @@ private struct FolderSection: View {
                 }
             }
             Button(L("批量移到根目录"), systemImage: "arrow.up.forward") {
+                editUndo.record(.moveSongToFolder, songs: currentSelection)
                 for s in currentSelection { s.folder = nil }
                 try? context.save()
             }
@@ -987,6 +1013,7 @@ private struct FolderSection: View {
             Button(L("下移"), systemImage: "arrow.down") { onMoveDown(song) }
             Divider()
             Button(L("新建段落"), systemImage: "plus.rectangle.on.rectangle") {
+                editUndo.record(.addSection, songs: [song])
                 let next = SongSection(order: song.orderedSections.count, typeName: "Verse")
                 next.song = song
                 song.sections.append(next)
@@ -1011,12 +1038,14 @@ private struct FolderSection: View {
                 }
             }
             Button(L("移到根目录"), systemImage: "arrow.up.forward") {
+                editUndo.record(.moveSongToFolder, songs: [song])
                 song.folder = nil
                 try? context.save()
             }
             Divider()
             Button(L("移到回收站"), systemImage: "trash.fill", role: .destructive) {
                 guard let trash = SongFolder.fetchTrashFolder(context: context) else { return }
+                editUndo.record(.moveSongToTrash, songs: [song])
                 song.folder = trash
                 try? context.save()
             }
@@ -1049,6 +1078,7 @@ private struct FolderSection: View {
             + L("所有歌曲将移到根目录，文件夹本身会被删除。")
 
         guard DeleteConfirmator.confirm(title: L("解散文件夹"), message: message) else { return }
+        editUndo.record(.disbandFolder, songs: folder.orderedSongs)
         for song in folder.orderedSongs {
             song.folder = nil
         }
@@ -1108,6 +1138,7 @@ private struct FolderSection: View {
         )
         context.insert(copy)
         copy.folder = song.folder
+        editUndo.recordCreated(.duplicateSong, songs: [copy])
         for s in song.orderedSections {
             let newSection = SongSection(
                 order: s.order,
@@ -1155,6 +1186,7 @@ private struct FolderSection: View {
             + L("在回收站中再次删除才能永久删除")
         guard DeleteConfirmator.confirm(title: title, message: message) else { return }
         guard let trash = SongFolder.fetchTrashFolder(context: context) else { return }
+        editUndo.record(.moveSongToTrash, songs: list)
         for song in list {
             song.folder = trash
         }
@@ -1175,6 +1207,7 @@ private struct FolderSection: View {
 
 private struct TrashSection: View {
     @Environment(\.modelContext) private var context
+    @EnvironmentObject private var editUndo: SongEditUndoCenter
     @Bindable var folder: SongFolder
     @Binding var selectedSongIDs: Set<UUID>
     let currentSelection: [Song]
@@ -1192,6 +1225,7 @@ private struct TrashSection: View {
                         let isMultiSelection = currentSelection.count > 1 && currentSelection.contains(where: { $0.id == song.id })
                         if isMultiSelection {
                             Button(L("批量恢复"), systemImage: "arrow.uturn.backward.circle") {
+                                editUndo.record(.restoreSongFromTrash, songs: currentSelection)
                                 for s in currentSelection { s.folder = nil }
                                 try? context.save()
                             }
@@ -1208,6 +1242,7 @@ private struct TrashSection: View {
                             .tint(.red)
                         } else {
                             Button(L("恢复"), systemImage: "arrow.uturn.backward.circle") {
+                                editUndo.record(.restoreSongFromTrash, songs: [song])
                                 song.folder = nil
                                 try? context.save()
                             }

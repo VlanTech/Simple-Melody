@@ -148,6 +148,7 @@ Simple Melody 是一款 macOS 原生歌词创作工具。打开后主窗口会�
 - `⌘D` 把选中歌曲移到回收站
 - `⌘W` 关闭当前窗口
 - `Command-Esc` 取消正在进行的 Imagine
+- `Command+Z` 撤回
 """),
         Section(icon: "rectangle.stack.fill", title: "三栏布局", bodyMarkdown: """
 **左侧栏（曲目库）**：
@@ -195,10 +196,13 @@ Simple Melody 是一款 macOS 原生歌词创作工具。打开后主窗口会�
 - 点汉字改歌词，点上方假名改注音
 - 没有注音的字上方不显示假名
 - 导出时注音写在 `Ruby:` 块里，一行 `汉字｜读音`
+- 每段拍数写在 `Beats:`。导入导出都会保留；没写这一行的旧文件仍能导入
 
 **笔记和译文**：点段落上的「笔记」或「译文」。两者不能同时展开。按住 Command 再点笔记、译文或折叠，会对整首歌做同样的打开或收起。
 
 **折叠 / 展开**：点击段落头右侧箭头；双击段落标题行也可切换。
+
+**跳到某一段**：无论从编辑区点过去，还是在预览里双击，这一段都会顶到歌曲信息下面的分界线上。
 
 **段落重排**：左键长按后拖动。拖到目标段上半插入其前、下半插入其后；靠近列表顶部会自动向上滚动。歌词编辑栏不会把段落编号写进正文。
 
@@ -223,13 +227,15 @@ Simple Melody 是一款 macOS 原生歌词创作工具。打开后主窗口会�
 
 **创意**：
 - 会根据这首歌已有的内容重写
-- 执行前会再确认一次，因为改动可能无法撤销或出错
+- 执行前会再确认一次。改动可以用 Command+Z 撤回，模型仍可能写错
 - 整首歌的创意默认「依照当前格式」，会按段落拆开写回，不会堆进一个歌词框
 - 整首歌还可以让模型补上空白的歌名、语言、速度、调式和节拍。歌名写在标题，不写进灵感设定
 - 段落Imagine的创意会把整首歌交给模型作参考，只写回当前这一段，好让文风一致
 - 段落Imagine不能改整首歌或其他段落。遇到这种情况会停下来并提醒，不会写入
 
 正在请模型处理时，按 `Command-Esc` 取消。取消的回复不会写进歌里。
+
+处理某一段时，只在这一段里盖上浅红色遮罩，这段里面的编辑和其他操作都停用，其他段落仍可使用。处理整首歌时，每一段都盖上同样的浅红色遮罩。处理完成，或按 Command-Esc 中断后，遮罩消失，这些段落可以再操作。曲目库和设置不会被遮住。
 """),
         Section(icon: "music.note.list", title: "歌词预览", bodyMarkdown: """
 工具栏点歌词预览图标打开（与「灵感与设定」「设置」互斥）。
@@ -244,13 +250,13 @@ Simple Melody 是一款 macOS 原生歌词创作工具。打开后主窗口会�
 - **译文**：每一行歌词下面紧跟同一行的灰色译文。空行会占位，后面的行不会错位；多出来的译文行也会留下
 
 **互动**：
-- 编辑区点击段落 → 预览自动滚动到该段并高亮
-- 预览双击段落 → 编辑区滚动 + 段落闪烁 + 光标定位
+- 编辑区点击段落 → 预览把该段顶到歌曲信息下面的分界线并高亮
+- 预览双击段落 → 编辑区同样顶到分界线，段落闪烁，光标定位
 """),
         Section(icon: "square.and.arrow.up", title: "导入 / 导出", bodyMarkdown: """
 **导出**：工具栏点「导出」按钮
 - 「导出为文本文件（含全部信息）」→ 完整 `.smelody.txt`（元信息、歌词、注音、译文、笔记、灵感）
-- 「按内容导出」：勾选歌词正文、翻译、注音、笔记、灵感设定后再导出。勾过的内容会写进文件，还能再导入。只勾注音时仍会带上歌词正文，否则读音对不上。未勾选的字段导入后为空，不会被编造
+- 「按内容导出」：勾选歌词正文、翻译、注音、笔记、灵感设定、段落拍数后再导出。勾选段落拍数会写入 `Beats:`；取消勾选则不写这一行，歌曲节拍 `Beat:` 仍然保留。只勾段落拍数也可以导出。只勾注音时仍会带上歌词正文，否则读音对不上。未勾选的字段导入后为空，不会被编造
 - 注音在文件里是每段下面的 `Ruby:` 块，一行一对 `汉字｜读音`。没有该块的旧文件仍能导入
 - 文件夹 / 多选歌曲 → 批量导出（含全部信息）
 
@@ -303,6 +309,7 @@ Simple Melody 是一款 macOS 原生歌詞創作工具。打開後主視窗會�
 - `⌘D` 把選中歌曲移到回收桶
 - `⌘W` 關閉當前視窗
 - `Command-Esc` 取消正在進行的 Imagine
+- `Command+Z` 撤回
 """),
         Section(icon: "rectangle.stack.fill", title: "三欄佈局", bodyMarkdown: """
 **左側欄（曲目庫）**：
@@ -350,10 +357,13 @@ Simple Melody 是一款 macOS 原生歌詞創作工具。打開後主視窗會�
 - 點漢字改歌詞，點上方假名改注音
 - 沒有注音的字上方不顯示假名
 - 匯出時注音寫在 `Ruby:` 塊裡，一行 `漢字｜讀音`
+- 每段拍數寫在 `Beats:`。匯入匯出都會保留；沒寫這一行的舊檔仍能匯入
 
 **筆記和譯文**：點段落上的「筆記」或「譯文」。兩者不能同時展開。按住 Command 再點筆記、譯文或折疊，會對整首歌做同樣的打開或收起。
 
 **折疊 / 展開**：點擊段落頭右側箭頭；雙擊段落標題行也可切換。
+
+**跳到某一段**：無論從編輯區點過去，還是在預覽裡雙擊，這一段都會頂到歌曲資訊下面的分界線上。
 
 **段落重排**：左鍵長按後拖動。拖到目標段上半插入其前、下半插入其後；靠近列表頂部會自動向上捲動。歌詞編輯欄不會把段落編號寫進正文。
 
@@ -378,13 +388,15 @@ Simple Melody 是一款 macOS 原生歌詞創作工具。打開後主視窗會�
 
 **創意**：
 - 會根據這首歌已有的內容重寫
-- 執行前會再確認一次，因為改動可能無法撤銷或出錯
+- 執行前會再確認一次。改動可以用 Command+Z 撤回，模型仍可能寫錯
 - 整首歌的創意預設「依照當前格式」，會按段落拆開寫回，不會堆進一個歌詞框
 - 整首歌還可以讓模型補上空白的歌名、語言、速度、調式和節拍。歌名寫在標題，不寫進靈感設定
 - 段落Imagine的創意會把整首歌交給模型作參考，只寫回當前這一段，好讓文風一致
 - 段落Imagine不能改整首歌或其他段落。遇到這種情況會停下來並提醒，不會寫入
 
 正在請模型處理時，按 `Command-Esc` 取消。取消的回覆不會寫進歌裡。
+
+處理某一段時，只在這一段裡蓋上淺紅色遮罩，這段裡面的編輯和其他操作都停用，其他段落仍可使用。處理整首歌時，每一段都蓋上同樣的淺紅色遮罩。處理完成，或按 Command-Esc 中斷後，遮罩消失，這些段落可以再操作。曲目庫和設定不會被遮住。
 """),
         Section(icon: "music.note.list", title: "歌詞預覽", bodyMarkdown: """
 工具列點歌詞預覽圖示開啟（與「靈感與設定」「設定」互斥）。
@@ -399,13 +411,13 @@ Simple Melody 是一款 macOS 原生歌詞創作工具。打開後主視窗會�
 - **譯文**：每一行歌詞下面緊跟同一行的灰色譯文。空行會佔位，後面的行不會錯位；多出來的譯文行也會留下
 
 **互動**：
-- 編輯區點擊段落 → 預覽自動捲動到該段並高亮
-- 預覽雙擊段落 → 編輯區捲動 + 段落閃爍 + 游標定位
+- 編輯區點擊段落 → 預覽把該段頂到歌曲資訊下面的分界線並高亮
+- 預覽雙擊段落 → 編輯區同樣頂到分界線，段落閃爍，游標定位
 """),
         Section(icon: "square.and.arrow.up", title: "匯入 / 匯出", bodyMarkdown: """
 **匯出**：工具列點「匯出」按鈕
 - 「匯出為文本檔（含全部資訊）」→ 完整 `.smelody.txt`（元資訊、歌詞、注音、譯文、筆記、靈感）
-- 「按內容匯出」：勾選歌詞正文、翻譯、注音、筆記、靈感設定後再匯出。勾過的內容會寫進檔案，還能再匯入。只勾注音時仍會帶上歌詞正文，否則讀音對不上。未勾選的欄位匯入後為空，不會被編造
+- 「按內容匯出」：勾選歌詞正文、翻譯、注音、筆記、靈感設定、段落拍數後再匯出。勾選段落拍數會寫入 `Beats:`；取消勾選則不寫這一行，歌曲節拍 `Beat:` 仍然保留。只勾段落拍數也可以匯出。只勾注音時仍會帶上歌詞正文，否則讀音對不上。未勾選的欄位匯入後為空，不會被編造
 - 注音在檔案裡是每段下面的 `Ruby:` 塊，一行一對 `漢字｜讀音`。沒有該塊的舊檔仍能匯入
 - 資料夾 / 多選歌曲 → 批次匯出（含全部資訊）
 
@@ -458,6 +470,7 @@ Simple Melody is a native macOS lyric-writing app. The main window fills the scr
 - `⌘D` move selected songs to Trash
 - `⌘W` close current window
 - `Command-Esc` cancel an in-flight Imagine
+- `Command+Z` undoes
 """),
         Section(icon: "rectangle.stack.fill", title: "Three-Pane Layout", bodyMarkdown: """
 **Left (Library)**:
@@ -505,10 +518,13 @@ Simple Melody is a native macOS lyric-writing app. The main window fills the scr
 - Click the kanji to edit lyrics; click the kana above to edit a reading
 - Characters without a reading show no furigana
 - Export writes readings in a `Ruby:` block, one `汉字｜读音` pair per line
+- Each section's beat count is a `Beats:` line. Import and export keep it. Old files without that line still import
 
 **Notes and translation**: open Notes or Translation on a section. They cannot both be open. Hold Command and click notes, translation, or collapse to do the same on the whole song.
 
 **Collapse/Expand**: click the arrow on the section header; double-click also toggles.
+
+**Jump to a section**: clicking one in the editor, or double-clicking it in the preview, puts that section on the divider under the song info.
 
 **Reorder**: long-press with the left button, then drag. Drop on the top half of a section to insert before it, the bottom half to insert after; the list auto-scrolls near the top. The lyrics editor never pastes a section id into the text.
 
@@ -533,13 +549,15 @@ Choose **Translation**, **Creative**, or **Furigana**.
 
 **Creative**:
 - Rewrites from what the song already contains
-- Asks for confirmation first, because the change may be irreversible or wrong
+- Asks for confirmation first. Command+Z can undo the change. The model may still write it wrong
 - Whole-song Creative defaults to Follow current format and splits labeled sections in order
 - Whole-song Creative can fill a blank title, language, tempo, key, and meter. The title goes in the title field, not Ideas
 - Section Imagine Creative sends the whole song for style and writes back only the current section
 - Section Imagine cannot change the whole song or other sections. It stops with an alert and writes nothing
 
 While the model is working, press `Command-Esc` to cancel. A cancelled reply is not written into the song.
+
+While Imagine works on one section, only that section shows a light red mask and rejects edits and other actions inside it. Other sections stay usable. A whole-song request puts the same light red mask on every section. When it finishes, or you cancel with Command-Esc, the mask is gone and those sections accept input again. The song list and settings are not masked.
 """),
         Section(icon: "music.note.list", title: "Lyrics Preview", bodyMarkdown: """
 Click the lyrics-preview icon in the toolbar (mutually exclusive with Ideas and Settings).
@@ -554,13 +572,13 @@ Preview shows:
 - **Translation**: each lyric line is paired with the gray translation line at the same index. Blank translation lines keep later lines aligned; extra translation lines are kept
 
 **Interaction**:
-- Click a section in the editor → preview scrolls and highlights it
-- Double-click a section in preview → editor scrolls + flashes + cursor focus
+- Click a section in the editor → the preview puts it on the divider under the song info and highlights it
+- Double-click a section in preview → the editor puts it on that same divider, then flashes and focuses the cursor
 """),
         Section(icon: "square.and.arrow.up", title: "Import / Export", bodyMarkdown: """
 **Export**: click Export in the toolbar
 - Export as text (all information) → a full `.smelody.txt` (metadata, lyrics, furigana, translation, notes, ideas)
-- Export by content: check lyrics, translation, furigana, notes, and ideas, then export. Checked fields are written and can be imported back. Furigana-only still includes the lyric body so readings can attach. Unchecked fields import as empty and are not invented
+- Export by content: check lyrics, translation, furigana, notes, ideas, and the section beat count, then export. Checking the section beat count writes `Beats:`. Unchecking it omits that line, while the song meter `Beat:` stays. Checking only the section beat count is enough to export. Furigana-only still includes the lyric body so readings can attach. Unchecked fields import as empty and are not invented
 - Readings live in a per-section `Ruby:` block, one `汉字｜读音` pair per line. Old files without that block still import
 - Folder / multi-select → batch export (all information)
 
@@ -612,6 +630,7 @@ Simple Melody は macOS ネイティブの歌詞作成ツールです。起動�
 - `⌘D` 選択中の楽曲をゴミ箱へ
 - `⌘W` 現在のウィンドウを閉じる
 - `Command-Esc` 進行中の Imagine を中止
+- `Command+Z` で取り消します
 """),
         Section(icon: "rectangle.stack.fill", title: "3 カラムレイアウト", bodyMarkdown: """
 **左カラム（ライブラリ）**:
@@ -659,10 +678,13 @@ Simple Melody は macOS ネイティブの歌詞作成ツールです。起動�
 - 漢字をクリックすると歌詞を直し、上の仮名をクリックすると読みを直します
 - ふりがなのない字の上には仮名を出しません
 - 書き出すと読みは `Ruby:` ブロックに入り、1 行が `漢字｜読み` の対です
+- 各セクションの拍数は `Beats:` 行です。読み込みと書き出しで残ります。この行がない旧ファイルも読み込めます
 
 **メモと訳文**: セクションの「メモ」または「訳文」を開きます。同時には開けません。Command を押しながらメモ、訳文、折りたたみを押すと、曲全体が同じ開閉になります。
 
 **折りたたみ / 展開**: セクションヘッダーの矢印をクリック。ダブルクリックでも切替。
+
+**セクションへ移動**: エディタで選ぶか、プレビューでダブルクリックすると、そのセクションは曲情報の下の区切り線に揃います。
 
 **並べ替え**：左ボタンを長押ししてからドラッグします。上半分にドロップするとその前、下半分だとその後へ挿入。リスト上部付近では自動で上スクロールします。歌詞エディタにセクション ID は入りません。
 
@@ -687,13 +709,15 @@ Simple Melody は macOS ネイティブの歌詞作成ツールです。起動�
 
 **創作**:
 - 曲にある内容から書き直します
-- 取り消せなかったり誤ったりすることがあるため、先に確認します
+- 先に確認します。変更は Command+Z で取り消せます。モデルが誤ることはあります
 - 曲全体の創作は「現在の形式に合わせる」が既定で、セクションごとに分けて書き戻します
 - 曲全体では空の曲名、言語、テンポ、調、拍子を補えます。曲名はタイトル欄へ書き、アイデアには書きません
 - 段落Imagineの創作は曲全体を文風の参考として渡し、今のセクションだけを書き戻します
 - 段落Imagineは曲全体や他のセクションを変えられません。止めて知らせ、書き込みません
 
 モデル処理中は `Command-Esc` で中止できます。中止した返信は曲に入りません。
+
+一つのセクションを処理している間は、そのセクションだけに薄い赤の覆いが掛かり、中の編集やその他の操作はできません。他のセクションはそのまま使えます。曲全体のときは、すべてのセクションに同じ薄い赤の覆いが掛かります。処理が終わるか、Command-Esc で中断すると覆いは消え、また操作できます。曲リストと設定は覆いません。
 """),
         Section(icon: "music.note.list", title: "歌詞プレビュー", bodyMarkdown: """
 ツールバーの歌詞プレビューアイコンで開きます（アイデア・設定と排他）。
@@ -708,13 +732,13 @@ Simple Melody は macOS ネイティブの歌詞作成ツールです。起動�
 - **訳文**: 各歌詞行の下に同じ番号の灰色の訳。空行は位置を保ち、余った訳行も残します
 
 **インタラクション**:
-- エディタでセクションをクリック → プレビューがスクロールしてハイライト
-- プレビューでダブルクリック → エディタがスクロール + フラッシュ + カーソルフォーカス
+- エディタでセクションをクリック → プレビューはその段を曲情報の下の区切り線に揃え、ハイライトします
+- プレビューでダブルクリック → エディタも同じ区切り線に揃え、フラッシュしてカーソルを置きます
 """),
         Section(icon: "square.and.arrow.up", title: "インポート / エクスポート", bodyMarkdown: """
 **エクスポート**: ツールバーのエクスポート
 - 「テキストとして書き出す（すべての情報）」→ 完全な `.smelody.txt`（メタ情報、歌詞、ふりがな、訳、メモ、着想）
-- 「内容を選んでエクスポート」：歌詞本文・訳・ふりがな・メモ・着想をチェックしてから書き出します。選んだ内容はファイルに入り、戻して読めます。ふりがなだけを選んでも歌詞本文は付きます。外した欄は空のまま入り、捏造しません
+- 「内容を選んでエクスポート」：歌詞本文・訳・ふりがな・メモ・着想・セクションの拍数をチェックしてから書き出します。セクションの拍数を選ぶと `Beats:` を書きます。外すとこの行は出さず、曲の拍子 `Beat:` は残ります。セクションの拍数だけでも書き出せます。ふりがなだけを選んでも歌詞本文は付きます。外した欄は空のまま入り、捏造しません
 - 読みは各セクションの `Ruby:` ブロックに、1 行 1 対の `漢字｜読み` で入ります。そのブロックのない旧ファイルもインポートできます
 - フォルダ / 複数選択 → 一括エクスポート（すべての情報）
 
@@ -766,6 +790,7 @@ Simple Melody는 macOS 네이티브 가사 작성 앱입니다. 열면 메인 �
 - `⌘D` 선택한 곡을 휴지통으로
 - `⌘W` 현재 창 닫기
 - `Command-Esc` 진행 중인 Imagine 취소
+- `Command+Z`로 되돌립니다
 """),
         Section(icon: "rectangle.stack.fill", title: "세 칸 레이아웃", bodyMarkdown: """
 **왼쪽(곡 목록)**:
@@ -810,10 +835,13 @@ Simple Melody는 macOS 네이티브 가사 작성 앱입니다. 열면 메인 �
 - 한자를 누르면 가사를 고치고, 위의 가나를 누르면 읽기를 고칩니다
 - 주석이 없는 글자 위에는 가나가 없습니다
 - 내보내면 읽기는 `Ruby:` 블록에, 한 줄에 `한자｜읽기` 한 쌍으로 들어갑니다
+- 각 섹션의 박자 수는 `Beats:` 줄입니다. 가져오기와 내보내기에 남습니다. 이 줄이 없는 옛 파일도 가져올 수 있습니다
 
 **메모와 번역**: 섹션에서 메모 또는 번역을 엽니다. 동시에 열 수 없습니다. Command를 누른 채 메모, 번역, 접기를 누르면 곡 전체가 같이 열리거나 닫힙니다.
 
 **접기 / 펼치기**: 섹션 머리의 화살표. 두 번 클릭도 됩니다.
+
+**섹션으로 이동**: 편집에서 고르거나 미리보기에서 두 번 클릭하면, 그 섹션은 곡 정보 아래 구분선에 맞춥니다.
 
 **순서 바꾸기**: 왼쪽 버튼을 길게 누른 뒤 끕니다. 위쪽에 놓으면 앞, 아래쪽에 놓으면 뒤입니다. 목록 위쪽에서는 자동으로 위로 스크롤됩니다. 가사 칸에 섹션 번호가 들어가지 않습니다.
 
@@ -838,13 +866,15 @@ Simple Melody는 macOS 네이티브 가사 작성 앱입니다. 열면 메인 �
 
 **창작**:
 - 곡에 있는 내용으로 다시 씁니다
-- 되돌릴 수 없거나 잘못될 수 있어 먼저 확인합니다
+- 먼저 확인합니다. 바꾼 내용은 Command+Z로 되돌릴 수 있습니다. 모델이 틀릴 수는 있습니다
 - 곡 전체 창작은 「현재 형식을 따름」이 기본이며 섹션을 나눠 넣습니다
 - 빈 제목, 언어, 빠르기, 조성, 박자를 채울 수 있습니다. 제목은 제목 칸에 쓰고 아이디어에는 쓰지 않습니다
 - 단락 Imagine 창작은 문체를 맞추려고 곡 전체를 보내고, 지금 섹션만 다시 씁니다
 - 단락 Imagine은 곡 전체나 다른 섹션을 바꾸지 못합니다. 멈추고 알리며 쓰지 않습니다
 
 모델이 일하는 동안 `Command-Esc`로 취소합니다. 취소한 답은 곡에 들어가지 않습니다.
+
+한 섹션을 처리하는 동안에는 그 섹션만 옅은 붉은 가림이 덮고, 안의 편집과 다른 조작은 멈춥니다. 다른 섹션은 그대로 쓸 수 있습니다. 곡 전체를 처리할 때는 모든 섹션에 같은 옅은 붉은 가림이 덮입니다. 끝나거나 Command-Esc로 중단하면 가림이 사라지고 다시 조작할 수 있습니다. 곡 목록과 설정은 가리지 않습니다.
 """),
         Section(icon: "music.note.list", title: "가사 미리보기", bodyMarkdown: """
 도구 막대에서 가사 미리보기 아이콘을 누릅니다(아이디어·설정과 함께 열리지 않음).
@@ -859,13 +889,13 @@ Simple Melody는 macOS 네이티브 가사 작성 앱입니다. 열면 메인 �
 - **번역**: 각 가사 줄 아래에 같은 번호의 회색 번역. 빈 줄은 자리를 지키고, 남는 번역 줄도 남습니다
 
 **상호작용**:
-- 편집에서 섹션을 클릭 → 미리보기가 그곳으로 스크롤하고 강조
-- 미리보기에서 두 번 클릭 → 편집이 스크롤 + 깜빡임 + 커서
+- 편집에서 섹션을 클릭 → 미리보기는 그 섹션을 곡 정보 아래 구분선에 맞추고 강조합니다
+- 미리보기에서 두 번 클릭 → 편집도 같은 구분선에 맞추고, 깜빡인 뒤 커서를 둡니다
 """),
         Section(icon: "square.and.arrow.up", title: "가져오기 / 내보내기", bodyMarkdown: """
 **내보내기**: 도구 막대의 내보내기
 - 「텍스트로 내보내기(모든 정보)」→ 완전한 `.smelody.txt` (정보, 가사, 후리가나, 번역, 메모, 영감)
-- 「내용 골라 내보내기」: 가사 본문, 번역, 후리가나, 메모, 영감을 고른 뒤 내보냅니다. 고른 내용은 파일에 쓰이고 다시 가져올 수 있습니다. 후리가나만 골라도 가사 본문은 따라갑니다. 빼 둔 칸은 비어 들어오며 지어내지 않습니다
+- 「내용 골라 내보내기」: 가사 본문, 번역, 후리가나, 메모, 영감, 섹션 박자 수를 고른 뒤 내보냅니다. 섹션 박자 수를 고르면 `Beats:`를 씁니다. 빼면 그 줄은 쓰지 않고, 곡의 박자 `Beat:`는 남습니다. 섹션 박자 수만 골라도 내보낼 수 있습니다. 후리가나만 골라도 가사 본문은 따라갑니다. 빼 둔 칸은 비어 들어오며 지어내지 않습니다
 - 읽기는 각 섹션의 `Ruby:` 블록에, 한 줄에 `한자｜읽기` 한 쌍으로 들어갑니다. 그 블록이 없는 옛 파일도 가져올 수 있습니다
 - 폴더 / 여러 곡 → 일괄 내보내기(모든 정보)
 
@@ -917,6 +947,7 @@ Simple Melody es una app nativa de macOS para escribir letras. Al abrirla, la ve
 - `⌘D` enviar las canciones elegidas a la Papelera
 - `⌘W` cerrar la ventana actual
 - `Command-Esc` cancelar un Imagine en curso
+- `Command+Z` deshace
 """),
         Section(icon: "rectangle.stack.fill", title: "Tres columnas", bodyMarkdown: """
 **Izquierda (canciones)**:
@@ -960,10 +991,13 @@ Simple Melody es una app nativa de macOS para escribir letras. Al abrirla, la ve
 - Pulse el kanji para editar la letra; pulse el kana de encima para editar la lectura
 - Los caracteres sin lectura no muestran furigana
 - Al exportar, las lecturas van en un bloque `Ruby:`, un par `汉字｜读音` por línea
+- Los pulsos de cada sección van en una línea `Beats:`. Importar y exportar los conservan. Los archivos viejos sin esa línea siguen importándose
 
 **Notas y traducción**: abre Notas o Traducción en una sección. No se abren a la vez. Mantén Command y pulsa notas, traducción o plegado para hacer lo mismo en toda la canción.
 
 **Plegar / desplegar**: la flecha del encabezado; también con doble clic.
+
+**Ir a una sección**: al elegirla en el editor, o al hacer doble clic en la vista previa, esa sección se alinea con la línea bajo la información de la canción.
 
 **Reordenar**: mantén pulsado el botón izquierdo y arrastra. Suelta en la mitad superior para insertar antes, en la inferior para después; cerca del borde superior la lista se desplaza sola. El editor no pega un identificador de sección en la letra.
 
@@ -988,13 +1022,15 @@ Elige **Traducción**, **Creativo** o **Furigana**.
 
 **Creativo**:
 - Reescribe a partir de lo que ya tiene la canción
-- Pide confirmación primero, porque el cambio puede no deshacerse o salir mal
+- Pide confirmación primero. Command+Z puede deshacer el cambio. El modelo aún puede equivocarse
 - En toda la canción, Seguir el formato actual viene activado y reparte las secciones en orden
 - Puede completar un título, idioma, tempo, tonalidad y compás en blanco. El título va al campo de título, no a Ideas
 - Lo creativo de Imagine de sección envía la canción entera para el estilo y solo escribe de nuevo la sección actual
 - Imagine de sección no puede cambiar la canción entera ni otras secciones. Se detiene con un aviso y no escribe nada
 
 Mientras el modelo trabaja, pulsa `Command-Esc` para cancelar. Una respuesta cancelada no se escribe en la canción.
+
+Mientras Imagine trabaja en una sección, solo esa sección muestra una máscara roja clara y rechaza ediciones y otras acciones dentro de ella. Las demás secciones siguen usables. Si el pedido es de toda la canción, cada sección lleva la misma máscara roja clara. Al terminar, o al interrumpir con Command-Esc, la máscara desaparece y esas secciones vuelven a aceptar entrada. La lista de canciones y los ajustes no se tapan.
 """),
         Section(icon: "music.note.list", title: "Vista previa", bodyMarkdown: """
 Pulsa el icono de vista previa en la barra (no se abre a la vez que Ideas o Ajustes).
@@ -1009,13 +1045,13 @@ La vista previa muestra:
 - **Traducción**: cada línea de letra va con la línea gris de traducción del mismo índice. Las líneas en blanco mantienen el alineado; las de más se conservan
 
 **Interacción**:
-- Clic en una sección del editor → la vista previa se desplaza y la resalta
-- Doble clic en la vista previa → el editor se desplaza + parpadea + enfoca el cursor
+- Clic en una sección del editor → la vista previa la alinea con la línea bajo la información de la canción y la resalta
+- Doble clic en la vista previa → el editor la alinea con esa misma línea, luego parpadea y enfoca el cursor
 """),
         Section(icon: "square.and.arrow.up", title: "Importar / Exportar", bodyMarkdown: """
 **Exportar**: pulsa Exportar en la barra
 - Exportar como texto (toda la información) → un `.smelody.txt` completo (datos, letra, furigana, traducción, notas, ideas)
-- Exportar por contenido: marca letra, traducción, furigana, notas e ideas y luego exporta. Lo marcado se escribe y se puede volver a importar. Si solo marcas furigana, la letra va con él. Los campos sin marcar llegan vacíos y no se inventan
+- Exportar por contenido: marca letra, traducción, furigana, notas, ideas y los pulsos de la sección, y luego exporta. Marcar los pulsos de la sección escribe `Beats:`. Desmarcarlo omite esa línea, y el compás de la canción `Beat:` se queda. Marcar solo los pulsos de la sección basta para exportar. Si solo marcas furigana, la letra va con él. Los campos sin marcar llegan vacíos y no se inventan
 - Las lecturas van en un bloque `Ruby:` por sección, un par `汉字｜读音` por línea. Los archivos viejos sin ese bloque siguen importándose
 - Carpeta / varias canciones → exportación por lotes (toda la información)
 

@@ -61,12 +61,20 @@ final class ClickPlayerPool {
 @MainActor
 final class MetronomeController: ObservableObject {
     @Published var isRunning: Bool = false
+    /// 按各段拍数往下打。和自由打拍共用一个计时器，不会同时响。
+    @Published var isFollowing: Bool = false
+    /// 跟段打拍刚进入的段落下标。空表示没在跟。
+    @Published var followSectionIndex: Int? = nil
     /// 0..<beatsPerMeasure，当前拍高亮（用于视觉闪烁）
     @Published var currentBeat: Int = 0
 
     private var timer: Timer?
     private var bpm: Int = 120
     private var beatsPerMeasure: Int = 4
+    private var followCounts: [Int] = []
+    private var followBeatIndex: Int = 0
+    /// 这一轮计时还要不要继续。最后一拍响完会关掉，避免再排下一次。
+    private var armed = false
 
     // 弱拍（滴）+ 强拍（答）两个池
     private let tickPool: ClickPlayerPool?
@@ -86,12 +94,9 @@ final class MetronomeController: ObservableObject {
         self.beatsPerMeasure = Self.beatsCount(from: beat)
     }
 
-    /// 从 "4/4" / "3/4" / "6/8" 等解析每小节拍数
+    /// 从 "4/4" / "3/4" / "6/8" 等解析每小节拍数。和段落拍数用同一份。
     static func beatsCount(from beat: String) -> Int {
-        let trimmed = beat.trimmingCharacters(in: .whitespaces)
-        let parts = trimmed.split(separator: "/")
-        guard parts.count == 2, let n = Int(parts[0]) else { return 4 }
-        return max(1, min(n, 12))
+        SectionDragMath.sectionBeatsPerBar(meter: beat)
     }
 
     func toggle() {
@@ -104,6 +109,8 @@ final class MetronomeController: ObservableObject {
 
     func start() {
         guard !isRunning else { return }
+        disarm()
+        endFollow()
         isRunning = true
         currentBeat = 0
         scheduleTimer()
@@ -111,15 +118,60 @@ final class MetronomeController: ObservableObject {
 
     func stop() {
         isRunning = false
+        if !isFollowing {
+            disarm()
+            currentBeat = 0
+        }
+    }
+
+    /// 离开歌曲时两种打拍都停。
+    func stopAll() {
+        isRunning = false
+        endFollow()
+        disarm()
+        currentBeat = 0
+    }
+
+    /// 按各段拍数连续打。开始前先停掉自由打拍。counts 已经按拍号对齐。
+    func startFollow(counts: [Int]) {
+        guard !counts.isEmpty else { return }
+        isRunning = false
+        disarm()
+        endFollow()
+        followCounts = counts
+        followBeatIndex = 0
+        isFollowing = true
+        currentBeat = 0
+        scheduleTimer()
+    }
+
+    func stopFollow() {
+        endFollow()
+        if !isRunning {
+            disarm()
+            currentBeat = 0
+        }
+    }
+
+    private func disarm() {
+        armed = false
         timer?.invalidate()
         timer = nil
-        currentBeat = 0
+    }
+
+    private func endFollow() {
+        isFollowing = false
+        followSectionIndex = nil
+        followCounts = []
+        followBeatIndex = 0
     }
 
     private func scheduleTimer() {
         let interval = 60.0 / Double(bpm)
-        // 启动时立即响一次，给用户即时反馈
+        // 启动时立即响一次，给用户即时反馈。最后一拍会把 armed 关掉。
+        armed = true
         fireBeat()
+        guard armed else { return }
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.fireBeat()
@@ -128,6 +180,11 @@ final class MetronomeController: ObservableObject {
     }
 
     private func fireBeat() {
+        if isFollowing {
+            fireFollowBeat()
+            return
+        }
+        guard isRunning else { return }
         // 强拍 = 每小节最后一拍（index == beatsPerMeasure - 1）
         // 4/4 = 滴滴滴答、3/4 = 滴滴答、2/4 = 滴答、6/8 = 滴滴滴滴滴答
         let isAccent = (currentBeat == beatsPerMeasure - 1)
@@ -135,6 +192,36 @@ final class MetronomeController: ObservableObject {
         pool?.play()  // 池中下一个 player 立即播放（不等前一个完成）
         // 更新 currentBeat 让视觉高亮跟随
         currentBeat = (currentBeat + 1) % beatsPerMeasure
+    }
+
+    /// 段与段之间不改间隔。下一拍仍是下一次计时，滚动只是顺手通知。
+    private func fireFollowBeat() {
+        guard let section = SectionDragMath.sectionIndex(atBeat: followBeatIndex, counts: followCounts) else {
+            finishFollow()
+            return
+        }
+        if SectionDragMath.beatStartsSection(beatIndex: followBeatIndex, counts: followCounts) {
+            followSectionIndex = section
+        }
+        let measure = max(1, beatsPerMeasure)
+        let place = followBeatIndex % measure
+        let isAccent = place == measure - 1
+        let pool = isAccent ? tockPool : tickPool
+        pool?.play()
+        currentBeat = (place + 1) % measure
+        followBeatIndex += 1
+        if SectionDragMath.sectionIndex(atBeat: followBeatIndex, counts: followCounts) == nil {
+            finishFollow()
+        }
+    }
+
+    /// 最后一拍已经响过。不再排下一拍，闪烁留给这一拍。
+    private func finishFollow() {
+        disarm()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.armed, !self.isRunning else { return }
+            self.endFollow()
+        }
     }
 
     deinit {
@@ -148,9 +235,13 @@ struct MetronomeView: View {
     @ObservedObject var controller: MetronomeController
     let bpm: Int?
     let beat: String
+    /// 各段已经对齐的拍数，顺序与歌曲段落一致。
+    let followCounts: [Int]
 
     /// 视觉闪烁的"亮"状态：每拍 currentBeat 变化瞬间变亮，0.10s 回落
     @State private var flashOn: Bool = false
+
+    private var audible: Bool { controller.isRunning || controller.isFollowing }
 
     var body: some View {
         HStack(spacing: 6) {
@@ -159,19 +250,19 @@ struct MetronomeView: View {
                 Circle()
                     .fill(Color.accentColor.opacity(0.3))
                     .frame(width: 10, height: 10)
-                    .scaleEffect(flashOn && controller.isRunning ? 2.4 : 1.0)
-                    .opacity(flashOn && controller.isRunning ? 0.0 : 0.0)
+                    .scaleEffect(flashOn && audible ? 2.4 : 1.0)
+                    .opacity(flashOn && audible ? 0.0 : 0.0)
                     .animation(.easeOut(duration: 0.30), value: flashOn)
                 Circle()
                     .fill(Color.accentColor)
                     .frame(width: 10, height: 10)
-                    .scaleEffect(flashOn && controller.isRunning ? 1.7 : (controller.isRunning ? 1.0 : 0.6))
-                    .opacity(flashOn && controller.isRunning ? 1.0 : (controller.isRunning ? 0.7 : 0.3))
+                    .scaleEffect(flashOn && audible ? 1.7 : (audible ? 1.0 : 0.6))
+                    .opacity(flashOn && audible ? 1.0 : (audible ? 0.7 : 0.3))
                     .animation(.easeOut(duration: 0.10), value: flashOn)
             }
             .frame(width: 24, height: 24)
             .onChange(of: controller.currentBeat) { _, _ in
-                guard controller.isRunning else { return }
+                guard audible else { return }
                 // 每拍 currentBeat 变时触发一次闪烁
                 flashOn = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) {
@@ -202,6 +293,33 @@ struct MetronomeView: View {
             }
             .buttonStyle(.plain)
             .help(controller.isRunning ? L("停止节拍器") : L("启动节拍器"))
+
+            Button {
+                controller.update(bpm: bpm, beat: beat)
+                if controller.isFollowing {
+                    controller.stopFollow()
+                } else {
+                    controller.startFollow(counts: followCounts)
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: controller.isFollowing ? "stop.fill" : "play.fill")
+                        .imageScale(.small)
+                    Text(controller.isFollowing ? L("停止") : L("跟段"))
+                        .font(.caption)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(controller.isFollowing
+                              ? Color.red.opacity(0.15)
+                              : Color.accentColor.opacity(0.12))
+                )
+                .foregroundStyle(controller.isFollowing ? Color.red : Color.accentColor)
+            }
+            .buttonStyle(.plain)
+            .help(controller.isFollowing ? L("停止按段落打拍") : L("按段落打拍"))
         }
     }
 }

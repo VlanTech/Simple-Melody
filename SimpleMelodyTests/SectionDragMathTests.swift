@@ -930,8 +930,68 @@ enum SectionDragMathTests {
         let rubyOnly = SongExportOptions(lyrics: false, translation: false, ruby: true, notes: false, ideas: false)
         expect(rubyOnly.writesLyricBody, "exporting ruby also writes the lyric body so it can import")
         expect(rubyOnly.includesLyricsSection, "ruby-only still writes the Lyrics section")
-        let none = SongExportOptions(lyrics: false, translation: false, ruby: false, notes: false, ideas: false)
+        let none = SongExportOptions(lyrics: false, translation: false, ruby: false, notes: false, ideas: false, beats: false)
         expect(!none.includesAnything, "no boxes checked is empty")
+        let beatsOnly = SongExportOptions(lyrics: false, translation: false, ruby: false, notes: false, ideas: false, beats: true)
+        expect(beatsOnly.includesAnything, "checking only the beat box is enough to export")
+        let withBeats = SectionLyricCodec.encode(
+            marker: "[Verse]",
+            body: "sung line",
+            translation: "译文",
+            notes: "a note",
+            notesLabel: "段落笔记",
+            beatCount: 8,
+            meter: "4/4",
+            options: SongExportOptions(lyrics: true, translation: false, ruby: false, notes: false, ideas: false, beats: true)
+        ).joined(separator: "\n")
+        expect(withBeats.contains("  Beats:"), "beats included writes the Beats line")
+        expect(withBeats.contains("sung line"), "beats included keeps the lyric body")
+        let withoutBeats = SectionLyricCodec.encode(
+            marker: "[Verse]",
+            body: "sung line",
+            translation: "译文",
+            notes: "a note",
+            notesLabel: "段落笔记",
+            beatCount: 8,
+            meter: "4/4",
+            options: SongExportOptions(lyrics: true, translation: false, ruby: false, notes: false, ideas: false, beats: false)
+        ).joined(separator: "\n")
+        expect(withoutBeats.contains("sung line"), "beats excluded keeps the lyric body")
+        expect(!withoutBeats.contains("Beats:"), "beats excluded omits Beats")
+        let fullBeats = SectionLyricCodec.encode(
+            marker: "[Verse]",
+            body: "sung line",
+            translation: "译文",
+            notes: "a note",
+            notesLabel: "段落笔记",
+            beatCount: 8,
+            meter: "4/4",
+            options: .all
+        ).joined(separator: "\n")
+        expect(fullBeats.contains("  Beats:"), "full export still writes Beats")
+        let meterLine = SectionLyricCodec.songMeterLine("4/4")
+        let songFile = meterLine + "\n" + withoutBeats
+        expect(songFile.contains("Beat: 4/4"), "song export without section beats still has the meter")
+        expect(!meterLine.contains("Beats:"), "the meter line is Beat, not Beats")
+        expect(!songFile.contains("Beats:"), "excluding section beats does not leave a Beats line")
+        let beatsOnlyText = SectionLyricCodec.encode(
+            marker: "[Verse]",
+            body: "sung line",
+            translation: "",
+            notes: "",
+            notesLabel: "段落笔记",
+            beatCount: 8,
+            meter: "4/4",
+            options: beatsOnly
+        ).joined(separator: "\n")
+        expect(beatsOnlyText.contains("  Beats:"), "beats-only export writes Beats")
+        let importedWithout = SectionLyricCodec.parseLyrics(withoutBeats.components(separatedBy: "\n"))
+        expectEqual(importedWithout.first?.body ?? "", "sung line", "file without Beats still imports the lyric")
+        expectEqual(
+            SectionLyricCodec.storedBeatCount(parsed: importedWithout.first?.beatCount ?? -1, meter: "4/4"),
+            0,
+            "importing a file without Beats leaves the stored count unset"
+        )
         expect(SongExportOptions.all.includesAnything, "default export includes everything")
         let placedFromFile = ImagineWorkflow.placeRuby(
             lyrics: "東京は負けず劣らず",
@@ -968,10 +1028,88 @@ enum SectionDragMathTests {
         expectEqual(selectedNotesParsed.first?.body ?? "", "", "checked-notes export omits the lyric body")
         expectEqual(selectedNotesParsed.first?.ruby ?? "", "", "checked-notes export omits ruby")
 
+        // 段落拍数对齐，以及连续打拍落在哪一段。调用的是发行代码。
+        expectEqual(SectionDragMath.sectionBeatsPerBar(meter: "4/4"), 4, "4/4 has 4 beats per bar")
+        expectEqual(SectionDragMath.sectionBeatsPerBar(meter: "3/4"), 3, "3/4 steps by 3")
+        expectEqual(SectionDragMath.sectionBeatsPerBar(meter: "6/8"), 6, "6/8 steps by 6")
+        expectEqual(SectionDragMath.sectionBeatsPerBar(meter: ""), 4, "empty meter uses 4")
+        expectEqual(SectionDragMath.sectionBeatsPerBar(meter: "nope"), 4, "unparsable meter uses 4")
+        expectEqual(SectionDragMath.alignedSectionBeatCount(stored: 4, meter: "4/4"), 4, "4 stays a usable count on 4/4")
+        expectEqual(SectionDragMath.alignedSectionBeatCount(stored: 8, meter: "4/4"), 8, "8 stays a usable count on 4/4")
+        let snappedFive = SectionDragMath.alignedSectionBeatCount(stored: 5, meter: "4/4")
+        expect(snappedFive > 0 && snappedFive % 4 == 0 && snappedFive != 5, "5 snaps onto a positive multiple of 4")
+        let snappedSix = SectionDragMath.alignedSectionBeatCount(stored: 6, meter: "4/4")
+        expect(snappedSix > 0 && snappedSix % 4 == 0 && snappedSix != 6, "6 snaps onto a positive multiple of 4")
+        expectEqual(SectionDragMath.alignedSectionBeatCount(stored: 0, meter: "4/4"), 4, "unset section count is one bar")
+        expectEqual(SectionDragMath.alignedSectionBeatCount(stored: -2, meter: "3/4"), 3, "a negative count is still one bar")
+        expectEqual(SectionDragMath.steppedSectionBeatCount(stored: 4, meter: "4/4", barDelta: 1), 8, "one bar up from 4 is 8")
+        expectEqual(SectionDragMath.steppedSectionBeatCount(stored: 4, meter: "4/4", barDelta: -1), 4, "cannot step below one bar")
+        expectEqual(SectionDragMath.steppedSectionBeatCount(stored: 0, meter: "6/8", barDelta: 0), 6, "unset 6/8 stays one bar of 6")
+        let sectionCounts = [4, 8]
+        expectEqual(SectionDragMath.sectionIndex(atBeat: 0, counts: sectionCounts), 0, "beat 0 belongs to the first section")
+        expectEqual(SectionDragMath.sectionIndex(atBeat: 3, counts: sectionCounts), 0, "beat 3 belongs to the first section")
+        expectEqual(SectionDragMath.sectionIndex(atBeat: 4, counts: sectionCounts), 1, "beat 4 belongs to the second section")
+        expectEqual(SectionDragMath.sectionIndex(atBeat: 11, counts: sectionCounts), 1, "beat 11 belongs to the second section")
+        expect(SectionDragMath.sectionIndex(atBeat: 12, counts: sectionCounts) == nil, "beat 12 is past the end")
+        expectEqual(
+            (SectionDragMath.sectionIndex(atBeat: 4, counts: sectionCounts) ?? -1) - (SectionDragMath.sectionIndex(atBeat: 3, counts: sectionCounts) ?? -1),
+            1,
+            "no extra index between beat 3 and beat 4"
+        )
+        expect(SectionDragMath.beatStartsSection(beatIndex: 0, counts: sectionCounts), "beat 0 starts a section")
+        expect(!SectionDragMath.beatStartsSection(beatIndex: 3, counts: sectionCounts), "beat 3 does not start a section")
+        expect(SectionDragMath.beatStartsSection(beatIndex: 4, counts: sectionCounts), "beat 4 starts the next section")
+        expect(!SectionDragMath.beatStartsSection(beatIndex: 5, counts: sectionCounts), "beat 5 does not start a section")
+        expectEqual(SectionDragMath.sungUnits("走过老街"), 4, "four hanzi are four sung units")
+        expectEqual(SectionDragMath.sungUnits("走过，老街"), 4, "punctuation is not a sung unit")
+        expectEqual(SectionDragMath.sungUnits("かな"), 2, "kana each count as one")
+        expectEqual(SectionDragMath.sungUnits("hello"), 2, "hello is two vowel groups")
+        expectEqual(SectionDragMath.sungUnits("we walk"), 2, "two english words")
+        expectEqual(SectionDragMath.sungUnits("  "), 0, "blank lyrics have no sung units")
+        expectEqual(SectionDragMath.lyricBeatTarget(stored: 8, meter: "4/4", lyrics: "走过老街"), 8, "a set beat count stays the writing target")
+        expectEqual(SectionDragMath.lyricBeatTarget(stored: 0, meter: "4/4", lyrics: ""), 4, "empty unset section targets one bar")
+        expectEqual(SectionDragMath.lyricBeatTarget(stored: 0, meter: "4/4", lyrics: "走过老街啊"), 8, "five sung units round up to two bars")
+        expectEqual(SectionDragMath.lyricBeatTarget(stored: 0, meter: "3/4", lyrics: "走过老街"), 6, "four units on 3/4 round up to two bars")
+
+        let beatFile = SectionLyricCodec.encode(
+            marker: "[Verse]",
+            body: "走过老街",
+            translation: "old street",
+            notes: "four beats",
+            notesLabel: "段落笔记",
+            beatCount: 8,
+            meter: "4/4"
+        )
+        let beatFileText = beatFile.joined(separator: "\n")
+        expect(beatFileText.contains("  Beats: 8"), "export writes the section beat count")
+        expect(!beatFileText.contains("走过老街\n  Beats"), "beat count is not appended after the lyric line")
+        let beatParsed = SectionLyricCodec.parseLyrics(beatFile)
+        expectEqual(beatParsed.first?.beatCount ?? -1, 8, "import reads Beats")
+        expectEqual(beatParsed.first?.body ?? "", "走过老街", "Beats is not sung lyrics")
+        expectEqual(beatParsed.first?.translation ?? "", "old street", "Beats does not swallow translation")
+        expectEqual(beatParsed.first?.notes ?? "", "four beats", "Beats does not swallow notes")
+        let beatAlias = SectionLyricCodec.parseLyrics("""
+        [Chorus]
+        副歌
+          拍数: 12
+        """.components(separatedBy: "\n"))
+        expectEqual(beatAlias.first?.beatCount ?? -1, 12, "拍数 is a beat-count alias")
+        expectEqual(beatAlias.first?.body ?? "", "副歌", "拍数 is not mixed into the body")
+        let oldWithoutBeats = SectionLyricCodec.parseLyrics("""
+        [Verse]
+        hello chorus
+        """.components(separatedBy: "\n"))
+        expectEqual(oldWithoutBeats.first?.beatCount ?? -1, 0, "old files without Beats stay unset")
+        expectEqual(SectionLyricCodec.storedBeatCount(parsed: 0, meter: "4/4"), 0, "missing Beats is not stored as one bar")
+        expectEqual(SectionLyricCodec.storedBeatCount(parsed: 8, meter: "4/4"), 8, "a multiple is stored as itself")
+        let storedFive = SectionLyricCodec.storedBeatCount(parsed: 5, meter: "4/4")
+        expect(storedFive > 0 && storedFive % 4 == 0 && storedFive != 5, "a non-multiple Beats value is stored aligned")
+        expect(SectionLyricCodec.sectionBeatCount(in: "Beat: 4/4") == nil, "song meter Beat is not a section beat count")
+
         // 版本比较和远端版本载荷（测试注入，不联网）。
 
-        expectEqual(AppReleaseMath.displayVersion, "v1.8.4", "display version is v1.8.4")
-        expectEqual(AppReleaseMath.marketingVersion, "1.8.4", "marketing version is 1.8.4")
+        expectEqual(AppReleaseMath.displayVersion, "v1.8.5", "display version is v1.8.5")
+        expectEqual(AppReleaseMath.marketingVersion, "1.8.5", "marketing version is 1.8.5")
         expectEqual(AppReleaseMath.compare(local: "v1.8.0", remote: "v1.7.10"), 1, "1.8.0 is newer than GitHub 1.7.10")
         expectEqual(AppReleaseMath.compare(local: "v1.7.9", remote: "v1.7.10"), -1, "1.7.9 is older than 1.7.10")
         expectEqual(AppReleaseMath.compare(local: "v1.7.10 Extra", remote: "v1.7.10"), 0, "letter suffix does not change numeric compare")
@@ -1075,6 +1213,116 @@ enum SectionDragMathTests {
         expect(
             LyricsPreviewCaption.translationRows(body: "  ", translation: " \n ").isEmpty,
             "blank lyrics and blank translation produce no rows"
+        )
+        expectEqual(PreviewCaptionSource.ruby.rawValue, "ruby", "ruby caption raw value")
+        expectEqual(PreviewCaptionSource(rawValue: "ruby"), .ruby, "stored ruby reloads as 注音")
+        expectEqual(PreviewCaptionSource(rawValue: "notes"), .notes, "stored notes still reload as notes")
+        expectEqual(PreviewCaptionSource(rawValue: "translation"), .translation, "stored translation still reloads as translation")
+        expect(PreviewCaptionSource(rawValue: "no-such") == nil, "unknown caption source stays unknown")
+        expectEqual(
+            PreviewCaptionSource.allCases,
+            [.notes, .translation, .ruby],
+            "caption choices stay notes, translation, then 注音"
+        )
+        expect(
+            LyricsPreviewCaption.text(notes: "a note", translation: "trans", source: .ruby) == nil,
+            "注音 is not the notes or translation block"
+        )
+
+        func romaji(_ body: String, _ readings: [LyricReadingSpan] = []) -> [String?] {
+            LyricsPreviewCaption.romajiRows(body: body, readings: readings).map(\.romaji)
+        }
+        func lines(_ values: String?...) -> [String?] { values }
+        func rubyOnKanji(_ phonetic: String) -> [String?] {
+            let base = "字" as NSString
+            return romaji("字", [LyricReadingSpan(start: 0, length: base.length, phonetic: phonetic)])
+        }
+        let youon: [(String, String)] = [
+            ("ちゃ", "cha"),
+            ("ちょ", "cho"),
+            ("チャ", "cha"),
+            ("しゃしゅじょ", "sha shu jo"),
+            ("きゃきゅきょ", "kya kyu kyo"),
+            ("ちゃちゅちょ", "cha chu cho"),
+            ("しゃしゅしょ", "sha shu sho"),
+            ("じゃじゅじょ", "ja ju jo"),
+            ("ぎゃぎゅぎょ", "gya gyu gyo"),
+            ("にゃにゅにょ", "nya nyu nyo"),
+            ("ひゃひゅひょ", "hya hyu hyo"),
+            ("みゃみゅみょ", "mya myu myo"),
+            ("りゃりゅりょ", "rya ryu ryo"),
+            ("びゃびゅびょ", "bya byu byo"),
+            ("ぴゃぴゅぴょ", "pya pyu pyo"),
+            ("チャチュチョ", "cha chu cho"),
+            ("キャキュキョ", "kya kyu kyo"),
+            ("しちつふじをん", "shi chi tsu fu ji o n"),
+            ("カータ", "kah ta"),
+            ("ショー", "shoh"),
+            ("しょう", "sho u"),
+            ("ぢ", "di"),
+            ("ヂ", "di"),
+            ("ディ", "Di"),
+            ("ぢディ", "di Di"),
+            ("でぃ", "di"),
+        ]
+        for (kana, expected) in youon {
+            let rows = LyricsPreviewCaption.romajiRows(body: kana, readings: [])
+            expectEqual(rows.map(\.lyric), [kana], "\(kana) stays on its lyric line")
+            expectEqual(rows.map(\.romaji), lines(expected), "\(kana) → \(expected)")
+            expect(
+                rows.first?.romaji?.unicodeScalars.allSatisfy(\.isASCII) == true,
+                "\(kana) caption is romaji, not kana"
+            )
+        }
+        expectEqual(rubyOnKanji("ちゃ"), romaji("ちゃ"), "ruby ちゃ uses the same converter as body kana")
+        expectEqual(rubyOnKanji("カータ"), lines("kah ta"), "ruby カータ → kah ta")
+        expectEqual(rubyOnKanji("ショー"), lines("shoh"), "ruby ショー → shoh")
+        expectEqual(rubyOnKanji("しょう"), lines("sho u"), "ruby しょう → sho u")
+        expectEqual(rubyOnKanji("ぢ"), lines("di"), "ruby ぢ → di")
+        expectEqual(rubyOnKanji("ヂ"), lines("di"), "ruby ヂ → di")
+        expectEqual(rubyOnKanji("ディ"), lines("Di"), "ruby ディ → Di")
+        expectEqual(rubyOnKanji("ぢディ"), lines("di Di"), "ruby ぢディ → di Di")
+        expectEqual(rubyOnKanji("   "), lines(nil), "empty ruby phonetic does not guess the kanji")
+        let tea = "お茶カータ" as NSString
+        let teaSpan = tea.range(of: "茶")
+        expectEqual(
+            romaji(tea as String, [LyricReadingSpan(start: teaSpan.location, length: teaSpan.length, phonetic: "ちゃ")]),
+            lines("o cha kah ta"),
+            "お茶カータ with 茶｜ちゃ → o cha kah ta"
+        )
+        expectEqual(romaji("お茶カータ"), lines("o kah ta"), "kanji without ruby adds no token")
+        expectEqual(romaji("漢字"), lines(nil), "漢字 without ruby has no caption")
+        expect(LyricsPreviewCaption.romajiRows(body: "", readings: []).isEmpty, "empty body has no romaji rows")
+        expect(LyricsPreviewCaption.romajiRows(body: "  \n  ", readings: []).isEmpty, "blank body has no romaji rows")
+        let twoLines = LyricsPreviewCaption.romajiRows(body: "ちゃ\nカータ", readings: [])
+        expectEqual(twoLines.map(\.lyric), ["ちゃ", "カータ"], "two lyric lines stay split")
+        expectEqual(twoLines.map(\.romaji), lines("cha", "kah ta"), "ちゃ / カータ do not bleed across the line")
+        let lined = "漢字\nかな" as NSString
+        let linedKanji = lined.range(of: "漢字")
+        expectEqual(
+            romaji(lined as String, [LyricReadingSpan(start: linedKanji.location, length: linedKanji.length, phonetic: "ちゃ")]),
+            lines("cha", "ka na"),
+            "a ruby span stays on its own line"
+        )
+        let second = "かな\nカータ" as NSString
+        let secondSpan = second.range(of: "カータ")
+        expectEqual(
+            romaji(second as String, [LyricReadingSpan(start: secondSpan.location, length: secondSpan.length, phonetic: "ちゃ")]),
+            lines("ka na", "cha"),
+            "a ruby on the second line does not replace the first"
+        )
+        let overlapped = "漢字" as NSString
+        expectEqual(
+            romaji("漢字", [
+                LyricReadingSpan(start: 0, length: overlapped.length, phonetic: "ちょ"),
+                LyricReadingSpan(start: 0, length: 1, phonetic: "ちゃ"),
+            ]),
+            lines("cho"),
+            "the longer span at the same start wins"
+        )
+        expect(
+            romaji("ちゃ").compactMap { $0 }.joined(separator: " ").unicodeScalars.allSatisfy(\.isASCII),
+            "caption examples contain no kana"
         )
         expectEqual(
             SongDeleteSummary.translationCount(["hello", "", "  ", "world"]),
@@ -1260,13 +1508,30 @@ enum SectionDragMathTests {
             expectEqual(tables[lang]?["段落Imagine"] ?? "", expected, "\(lang.rawValue) 段落Imagine name")
         }
         for lang in langs {
-            expect(!(tables[lang]?["注音可能无法撤销或改错"] ?? "").isEmpty, "\(lang.rawValue) has furigana warning title")
-            expect(!(tables[lang]?["注音会改动读音，可能无法撤销或出现错误。确定要继续吗？"] ?? "").isEmpty, "\(lang.rawValue) has furigana warning body")
+            expect(!(tables[lang]?["注音可以撤回"] ?? "").isEmpty, "\(lang.rawValue) has furigana warning title")
+            expect(!(tables[lang]?["注音会改动读音，可以用 Command+Z 撤回。模型仍可能写错。确定要继续吗？"] ?? "").isEmpty, "\(lang.rawValue) has furigana warning body")
+            expect(!(tables[lang]?["创意可以撤回"] ?? "").isEmpty, "\(lang.rawValue) has creative warning title")
+            expect((tables[lang]?["注音可能无法撤销或改错"] ?? "").isEmpty, "\(lang.rawValue) dropped the old furigana warning title")
             expect(!(tables[lang]?["没有歌词的段落不会注音"] ?? "").isEmpty, "\(lang.rawValue) has empty-lyrics furigana message")
             expect(!(tables[lang]?["请先选中要注音的汉字"] ?? "").isEmpty, "\(lang.rawValue) has select-kanji-first alert")
         }
         expectEqual(tables[.english]?["注音"] ?? "", "Furigana", "English 注音 label")
         expectEqual(tables[.japanese]?["注音"] ?? "", "ふりがな", "Japanese 注音 label")
+        expectEqual(tables[.simplifiedChinese]?["注音"] ?? "", "注音", "简体 注音 label stays")
+        expectEqual(tables[.traditionalChinese]?["注音"] ?? "", "注音", "繁体 注音 label stays")
+        expectEqual(tables[.korean]?["注音"] ?? "", "후리가나", "Korean 注音 label stays")
+        expectEqual(tables[.spanish]?["注音"] ?? "", "Furigana", "Spanish 注音 label stays")
+        let captionBlurbs: [(AppLanguage, String)] = [
+            (.simplifiedChinese, "歌词预览里每段正文下方的说明文字，可在笔记、译文与注音之间切换。注音显示罗马音而不是假名；空内容不显示。"),
+            (.traditionalChinese, "歌詞預覽裡每段正文下方的說明文字，可在筆記、譯文與注音之間切換。注音顯示羅馬音而不是假名；空內容不顯示。"),
+            (.english, "The small type under each preview section: notes, translation, or furigana. The furigana choice shows romaji, not kana. Empty stays hidden."),
+            (.japanese, "プレビュー各セクション下の小字をメモ / 訳文 / ふりがなで切り替え。ふりがなは仮名ではなくローマ字です。空なら表示しません。"),
+            (.korean, "가사 미리보기에서 각 섹션 본문 아래의 작은 글입니다. 메모, 번역, 후리가나 중 고를 수 있으며, 후리가나는 가나가 아니라 로마자이고, 비어 있으면 숨깁니다."),
+            (.spanish, "El texto pequeño bajo cada sección de la vista previa: notas, traducción o furigana. Furigana muestra romaji, no kana. Si está vacío, no se muestra."),
+        ]
+        for (lang, blurb) in captionBlurbs {
+            expectEqual(tables[lang]?["预览段落小字说明"] ?? "", blurb, "\(lang.rawValue) preview caption blurb")
+        }
         let exportByContent: [(AppLanguage, String, String, String)] = [
             (.simplifiedChinese, "按内容导出", "导出选中内容", "歌词正文"),
             (.traditionalChinese, "按內容匯出", "匯出選中內容", "歌詞正文"),
@@ -1407,6 +1672,120 @@ enum SectionDragMathTests {
         expect(
             !LyricsRubyMath.shouldAnimateCaretMove(from: .null, to: CGRect(x: 4, y: 10, width: 2, height: 16)),
             "first placement does not animate"
+        )
+
+        // 选区范围不变。底色碰到换行时停在最后一个字，不把行尾空白涂上。
+        let textEnd = LyricsRubyMath.selectionTextEndX(
+            lineMinX: 0,
+            glyphLocations: [(0x6D88, 5), (10, 192.79)]
+        )
+        expectEqual(textEnd ?? -1, CGFloat(192.79), "text end is where the line break glyph starts")
+        expect(
+            LyricsRubyMath.selectionTextEndX(lineMinX: 0, glyphLocations: [(10, 5)]) == nil,
+            "an empty line does not clip its selection bar"
+        )
+        expect(
+            LyricsRubyMath.selectionTextEndX(lineMinX: 0, glyphLocations: [(0x3042, 5)]) == nil,
+            "a line without a break keeps AppKit's rect"
+        )
+        let ink = textEnd ?? 0
+        let glyphsOnly = CGRect(x: 5, y: 0, width: 187.79, height: 18)
+        expectEqual(
+            LyricsRubyMath.selectionHighlightRect(proposed: glyphsOnly, textEndX: ink),
+            Optional(glyphsOnly),
+            "a selection that already ends on the last glyph is unchanged"
+        )
+        let throughBreak = CGRect(x: 5, y: 0, width: 470, height: 18)
+        expectEqual(
+            LyricsRubyMath.selectionHighlightRect(proposed: throughBreak, textEndX: ink),
+            Optional(CGRect(x: 5, y: 0, width: ink - 5, height: 18)),
+            "a selection that includes the line break stops at the last glyph"
+        )
+        expect(
+            LyricsRubyMath.selectionHighlightRect(
+                proposed: CGRect(x: ink, y: 0, width: 282.21, height: 18),
+                textEndX: ink
+            ) == nil,
+            "the trailing blank after the last glyph is not painted"
+        )
+        let inside = CGRect(x: 66.43, y: 0, width: 40, height: 18)
+        expectEqual(
+            LyricsRubyMath.selectionHighlightRect(proposed: inside, textEndX: ink),
+            Optional(inside),
+            "a selection in the middle of the line stays"
+        )
+        let emptyLine = CGRect(x: 5, y: 18, width: 470, height: 18)
+        expectEqual(
+            LyricsRubyMath.selectionHighlightRect(proposed: emptyLine, textEndX: nil),
+            Optional(emptyLine),
+            "a selected empty line still shows its bar"
+        )
+        let bands = [
+            LyricsRubyMath.SelectionLineBand(minY: 0, maxY: 28, textEndX: 163),
+            LyricsRubyMath.SelectionLineBand(minY: 28, maxY: 56, textEndX: 225),
+            LyricsRubyMath.SelectionLineBand(minY: 56, maxY: 84, textEndX: 177),
+            LyricsRubyMath.SelectionLineBand(minY: 84, maxY: 112, textEndX: 192),
+        ]
+        let block = CGRect(x: 5, y: 28, width: 510, height: 84)
+        let blockSlices = LyricsRubyMath.selectionHighlightRects(proposed: block, lines: bands) ?? []
+        expectEqual(blockSlices.count, 3, "a block covering later lines is split per line")
+        expectEqual(
+            blockSlices.first ?? .zero,
+            CGRect(x: 5, y: 28, width: 220, height: 28),
+            "the longer middle line is not clipped to the line above"
+        )
+        expectEqual(
+            blockSlices.dropFirst().first ?? .zero,
+            CGRect(x: 5, y: 56, width: 172, height: 28),
+            "the next line stops at its own last glyph"
+        )
+        let partialLine = CGRect(x: 102, y: 0, width: 413, height: 28)
+        let partialSlices = LyricsRubyMath.selectionHighlightRects(proposed: partialLine, lines: bands) ?? []
+        expectEqual(partialSlices.count, 1, "the first partial line stays one slice")
+        expectEqual(
+            partialSlices.first ?? .zero,
+            CGRect(x: 102, y: 0, width: 61, height: 28),
+            "a partial line stops at its own last glyph"
+        )
+        let tailOnly = CGRect(x: 225, y: 28, width: 290, height: 28)
+        expectEqual(
+            LyricsRubyMath.selectionHighlightRects(proposed: tailOnly, lines: bands) ?? [CGRect(x: 1, y: 1, width: 1, height: 1)],
+            [],
+            "a trailing blank slice is not painted"
+        )
+        expect(
+            LyricsRubyMath.selectionHighlightRects(
+                proposed: CGRect(x: 5, y: 200, width: 40, height: 10),
+                lines: bands
+            ) == nil,
+            "a rect on no line is left unchanged"
+        )
+        let lineBreakHit = "かな\n" as NSString
+        expectEqual(
+            LyricsRubyMath.proposedWordHit(in: lineBreakHit, proposed: NSRange(location: 2, length: 1)),
+            NSRange(location: 1, length: 1),
+            "double-click on the line break targets the last character"
+        )
+        expectEqual(
+            LyricsRubyMath.proposedWordHit(in: lineBreakHit, proposed: NSRange(location: 2, length: 0)),
+            NSRange(location: 1, length: 1),
+            "a caret on the line break targets the last character"
+        )
+        expectEqual(
+            LyricsRubyMath.proposedWordHit(in: lineBreakHit, proposed: NSRange(location: 1, length: 1)),
+            NSRange(location: 1, length: 1),
+            "double-click on a character stays on that character"
+        )
+        let blankLine = "abc\n\ndef" as NSString
+        expectEqual(
+            LyricsRubyMath.proposedWordHit(in: blankLine, proposed: NSRange(location: 3, length: 1)),
+            NSRange(location: 2, length: 1),
+            "double-click past the line targets its last character"
+        )
+        expectEqual(
+            LyricsRubyMath.proposedWordHit(in: blankLine, proposed: NSRange(location: 4, length: 1)),
+            NSRange(location: 4, length: 1),
+            "double-click on an empty line does not jump upward"
         )
         let inserted = LyricsRubyMath.insertionRect(
             fragment: tallCaret,
@@ -1698,11 +2077,13 @@ enum SectionDragMathTests {
         )
         expect(LyricsRubyMath.kern(at: 0, in: withKern) + LyricsRubyMath.kern(at: 1, in: withKern) > 0, "attributed string applies the extra kern")
 
-        expectEqual(AppReleaseMath.displayVersion, "v1.8.4", "shipped display version")
-        expectEqual(AppReleaseMath.marketingVersion, "1.8.4", "shipped marketing version")
+        expectEqual(AppReleaseMath.displayVersion, "v1.8.5", "shipped display version")
+        expectEqual(AppReleaseMath.marketingVersion, "1.8.5", "shipped marketing version")
         let shown = ChangelogContent.displayedEntries
         let latest = shown.filter(\.isLatest)
-        expectEqual(latest.map(\.version), ["v1.8.4"], "only latest changelog row is v1.8.4")
+        expectEqual(latest.map(\.version), ["v1.8.5"], "only latest changelog row is v1.8.5")
+        expectEqual(latest.first?.date ?? "", "2026-10-13", "v1.8.5 date is October 13")
+        expect(!shown.contains(where: { $0.version == "v1.8.4" && $0.isLatest }), "v1.8.4 is not latest")
         expect(!shown.contains(where: { $0.version == "v1.8.3" && $0.isLatest }), "v1.8.3 is not latest")
         expect(!shown.contains(where: { $0.version == "v1.8.2" && $0.isLatest }), "v1.8.2 is not latest")
         expect(!shown.contains(where: { $0.version == "v1.8.1" && $0.isLatest }), "v1.8.1 is not latest")
@@ -1716,14 +2097,51 @@ enum SectionDragMathTests {
             latest[0].bodyMarkdownKO ?? "",
             latest[0].bodyMarkdownES ?? "",
         ]
-        expectEqual(bodies.filter { !$0.isEmpty }.count, 6, "v1.8.4 has six language bodies")
+        expectEqual(bodies.filter { !$0.isEmpty }.count, 6, "v1.8.5 has six language bodies")
+        let beatNotes = [
+            ["拍数", "拍數", "beat count", "拍数", "박자 수", "pulsos"],
+            ["导入导出", "匯入匯出", "imported and exported", "読み込みと書き出し", "가져오고 내보낼", "importar y exportar"],
+            ["Command+Z", "Command+Z", "Command+Z", "Command+Z", "Command+Z", "Command+Z"],
+            ["UI", "UI", "interface", "画面", "화면", "interfaz"],
+            ["修复了一些Bug", "修正了一些 Bug", "Fixed some bugs", "いくつかの不具合を直しました", "몇 가지 버그를 고쳤습니다", "Se corrigieron algunos errores"],
+        ]
+        let romajiNotes = [
+            "歌词预览的小字可以显示罗马音注音",
+            "歌詞預覽的小字可以顯示羅馬音注音",
+            "Preview small text can show romaji readings",
+            "プレビューの小字にローマ字の読みを表示できます",
+            "미리보기 작은 글에 로마자 독음을 표시할 수 있습니다",
+            "El texto pequeño de la vista previa puede mostrar lecturas en romaji",
+        ]
+        for (index, body) in bodies.enumerated() {
+            for phrases in beatNotes {
+                expect(body.contains(phrases[index]), "v1.8.5 body \(index) mentions \(phrases[index])")
+            }
+            expect(body.contains(romajiNotes[index]), "v1.8.5 body \(index) mentions romaji preview")
+        }
+        let removedFollow = [
+            "滚到下一段", "滾到下一段", "scrolls to the next", "次へスクロール", "다음으로 스크롤", "desplaza a la siguiente",
+            "不停顿", "不停頓", "without pausing", "切れ目なく", "쉬지 않고", "sin pausa",
+        ]
+        for phrase in removedFollow {
+            expect(!bodies.contains(where: { $0.contains(phrase) }), "latest row no longer says \(phrase)")
+        }
         expectEqual(shown.first { $0.version == "v1.8.4" }?.date ?? "", "2026-10-11", "v1.8.4 date is October 11")
         let fixNotes = [
             ["【修复】", "【修復】", "【Fixed】", "【修正】", "【수정】", "【Corrección】"],
             ["注音文字显示位置", "注音文字顯示位置", "furigana text", "ふりがなの文字", "후리가나 글자", "texto de furigana"],
             ["拖动交互", "拖動互動", "drag interactions", "ドラッグ操作", "드래그 조작", "interacciones de arrastre"],
         ]
-        for (index, body) in bodies.enumerated() {
+        let v184Row = shown.first { $0.version == "v1.8.4" }
+        let v184Bodies = [
+            v184Row?.bodyMarkdown ?? "",
+            v184Row?.bodyMarkdownZHT ?? "",
+            v184Row?.bodyMarkdownEN ?? "",
+            v184Row?.bodyMarkdownJA ?? "",
+            v184Row?.bodyMarkdownKO ?? "",
+            v184Row?.bodyMarkdownES ?? "",
+        ]
+        for (index, body) in v184Bodies.enumerated() {
             for phrases in fixNotes {
                 expect(body.contains(phrases[index]), "v1.8.4 body \(index) mentions \(phrases[index])")
             }
@@ -2022,6 +2440,64 @@ enum SectionDragMathTests {
         expectEqual(created.sections[0].body, "new alpha", "creative writes lyrics")
         expectEqual(created.sections[0].notes, "soft", "creative writes notes")
         expectEqual(created.sections[1].body, "beta line", "unmentioned section stays")
+        expect(created.sections[0].beatCount > 0 && created.sections[0].beatCount % 6 == 0, "new lyrics without Beats still land on a 6/8 bar")
+        expectEqual(created.sections[1].beatCount, 0, "a section the reply skips keeps an unset beat count")
+        let lockedDoc = ImagineDocument(
+            title: "夜航",
+            artist: "A",
+            languages: "zh",
+            bpm: 90,
+            musicalKey: "C",
+            beat: "4/4",
+            ideas: "",
+            sections: [
+                ImagineSection(id: "s1", marker: "[Verse]", body: "旧词", translation: "", notes: "", beatCount: 8),
+            ]
+        )
+        let lockedCreate = ImagineWorkflow.compose(
+            action: .create,
+            scope: .section("s1"),
+            document: lockedDoc,
+            targetLanguage: "",
+            userPrompt: ""
+        )!
+        expect(lockedCreate.system.contains("音节数必须正好等于"), "create tells the model to match beats")
+        expect(lockedCreate.user.contains("演唱音节数必须等于该段 Beats"), "create request repeats the beat alignment")
+        expect(lockedCreate.user.contains("Beats: 8"), "create request sends the section beat count")
+        expect(lockedCreate.user.contains("BeatsLocked: yes"), "a stored beat count is locked")
+        let writtenBeats = ImagineWorkflow.apply(
+            reply: "Section: s1\nBeats: 16\nLyrics:\n走过老街的青石板路",
+            action: .create,
+            scope: .section("s1"),
+            document: lockedDoc
+        )
+        expectEqual(writtenBeats.sections[0].beatCount, 16, "an explicit Beats field is stored")
+        expectEqual(writtenBeats.sections[0].body, "走过老街的青石板路", "lyrics are kept with the beat count")
+        let keptBeats = ImagineWorkflow.apply(
+            reply: "Section: s1\nLyrics:\n新的一句",
+            action: .create,
+            scope: .section("s1"),
+            document: lockedDoc
+        )
+        expectEqual(keptBeats.sections[0].beatCount, 8, "omitting Beats keeps the stored count")
+        let opened = ImagineWorkflow.apply(
+            reply: "Section: s1\nLyrics:\n走过老街啊",
+            action: .create,
+            scope: .song,
+            document: ImagineDocument(
+                title: "夜航",
+                artist: "A",
+                languages: "zh",
+                bpm: 90,
+                musicalKey: "C",
+                beat: "4/4",
+                ideas: "",
+                sections: [
+                    ImagineSection(id: "s1", marker: "[Verse]", body: "", translation: "", notes: ""),
+                ]
+            )
+        )
+        expectEqual(opened.sections[0].beatCount, 8, "unset section fits new lyrics up to a whole bar")
         let presentBasics = ImagineWorkflow.apply(
             reply: "Language: en\nBPM: 128\nKey: Am\nBeat: 6/8\nSection: s1\nLyrics:\nnew alpha",
             action: .create,
@@ -2714,6 +3190,56 @@ enum SectionDragMathTests {
         expectEqual(intent(primary, 3, 0, ended: true), .pending, "primary movement under the slop stays a click")
         expectEqual(intent(primary, 4, 0), .reorder, "primary drag past the slop reorders")
         expectEqual(intent(primary, 0, 4), .reorder, "primary vertical drag still reorders")
+        expect(
+            !SectionDragMath.mapsPressToSectionReorder(inTextBox: true),
+            "a press inside a text box does not start section reorder"
+        )
+        expect(
+            SectionDragMath.mapsPressToSectionReorder(inTextBox: false),
+            "a press outside a text box can still start section reorder"
+        )
+        let staleBand = SectionDragMath.SectionRowBand(id: a, rect: CGRect(x: 0, y: 100, width: 180, height: 320))
+        let collapsedBand = SectionDragMath.SectionRowBand(id: b, rect: CGRect(x: 0, y: 370, width: 180, height: 50))
+        let belowBand = SectionDragMath.SectionRowBand(id: c, rect: CGRect(x: 0, y: 300, width: 180, height: 60))
+        let collapsedRows = [staleBand, collapsedBand, belowBand]
+        expectEqual(
+            SectionDragMath.sectionRowID(at: CGPoint(x: 40, y: 400), rows: collapsedRows),
+            b,
+            "a press on a collapsed card ignores the stale tall frame"
+        )
+        expectEqual(
+            SectionDragMath.sectionRowID(at: CGPoint(x: 40, y: 330), rows: collapsedRows),
+            c,
+            "a press on the next card ignores a stale frame hanging over it"
+        )
+        expectEqual(
+            SectionDragMath.sectionRowID(at: CGPoint(x: 40, y: 450), rows: collapsedRows),
+            nil,
+            "a press above the cards does not start a reorder"
+        )
+        expectEqual(
+            SectionDragMath.sectionRowID(at: CGPoint(x: 400, y: 400), rows: collapsedRows),
+            nil,
+            "a press outside the lyrics column does not pick a section"
+        )
+        let emptyBand = SectionDragMath.SectionRowBand(id: d, rect: CGRect(x: 0, y: 370, width: 180, height: 0))
+        expectEqual(
+            SectionDragMath.sectionRowID(at: CGPoint(x: 40, y: 400), rows: [emptyBand, collapsedBand]),
+            b,
+            "a zero-height row cannot take the press"
+        )
+        let upperBand = SectionDragMath.SectionRowBand(id: a, rect: CGRect(x: 0, y: 100, width: 180, height: 100))
+        let lowerBand = SectionDragMath.SectionRowBand(id: b, rect: CGRect(x: 0, y: 40, width: 180, height: 40))
+        expectEqual(
+            SectionDragMath.sectionRowID(at: CGPoint(x: 20, y: 92), rows: [upperBand, lowerBand]),
+            a,
+            "a gap closer to the upper row stays with that row"
+        )
+        expectEqual(
+            SectionDragMath.sectionRowID(at: CGPoint(x: 20, y: 88), rows: [upperBand, lowerBand]),
+            b,
+            "a gap closer to the lower row stays with that row"
+        )
         expectEqual(intent(primary, 80, 0, ended: true), .reorder, "primary drag to the right is reorder, not Imagine")
         expectEqual(intent(primary, -80, 0, ended: true), .reorder, "primary drag to the left is reorder, not delete")
         expect(intent(primary, 80, 0) != .revealImagine, "primary drag does not reveal Imagine")
@@ -2789,12 +3315,29 @@ enum SectionDragMathTests {
             ["右键", "右鍵", "right-button", "右ボタン", "오른쪽 버튼", "botón derecho"],
             ["双指", "雙指", "two-finger", "二本指", "두 손가락", "dos dedos"],
             ["Imagine", "Imagine", "Imagine", "Imagine", "Imagine", "Imagine"],
+            ["部分UI交互动画", "部分UI互動動畫", "UI interaction animations", "UI操作のアニメーション", "UI 상호작용 애니메이션", "animaciones de interacción"],
         ]
-        let shownLatest = ChangelogContent.displayedEntries.first { $0.version == "v1.8.4" && $0.isLatest }
-        expect(shownLatest != nil, "displayed latest changelog is v1.8.4")
+        let shownLatest = ChangelogContent.displayedEntries.first { $0.version == "v1.8.5" && $0.isLatest }
+        expect(shownLatest != nil, "displayed latest changelog is v1.8.5")
         if let shownLatest {
+            expectEqual(shownLatest.date, "2026-10-13", "displayed v1.8.5 date is October 13")
             for (index, lang) in uiLangs.enumerated() {
                 let body = shownLatest.markdown(for: lang)
+                expect(!body.isEmpty, "displayed v1.8.5 \(lang.rawValue) body is non-empty")
+                for phrases in beatNotes {
+                    expect(body.contains(phrases[index]), "displayed v1.8.5 \(lang.rawValue) mentions \(phrases[index])")
+                }
+                expect(body.contains(romajiNotes[index]), "displayed v1.8.5 \(lang.rawValue) mentions romaji preview")
+                let plain = ChangelogDisplayText.fromMarkdown(body)
+                expect(plain.contains("【") && plain.contains("•"), "displayed v1.8.5 \(lang.rawValue) uses 【】 and •")
+                expect(!plain.contains("##") && !plain.contains("**") && !plain.contains("`"), "displayed v1.8.5 \(lang.rawValue) is not markdown")
+            }
+        }
+        let shown184 = ChangelogContent.displayedEntries.first { $0.version == "v1.8.4" }
+        expect(shown184 != nil && shown184?.isLatest == false, "displayed v1.8.4 is present and not latest")
+        if let shown184 {
+            for (index, lang) in uiLangs.enumerated() {
+                let body = shown184.markdown(for: lang)
                 for phrases in changeNotes {
                     expect(body.contains(phrases[index]), "displayed v1.8.4 \(lang.rawValue) mentions \(phrases[index])")
                 }
@@ -2803,10 +3346,11 @@ enum SectionDragMathTests {
                 }
             }
         }
-        let sourceLatest = ChangelogContent.entries.first { $0.version == "v1.8.4" }
-        if let sourceLatest {
+        let source184 = ChangelogContent.entries.first { $0.version == "v1.8.4" }
+        if let source184 {
+            expect(!source184.isLatest, "source v1.8.4 is not latest")
             for (index, lang) in uiLangs.enumerated() {
-                let body = sourceLatest.markdown(for: lang)
+                let body = source184.markdown(for: lang)
                 expect(body.contains(changeNotes[0][index]), "source v1.8.4 \(lang.rawValue) has the change heading")
             }
         }
@@ -2823,6 +3367,16 @@ enum SectionDragMathTests {
             ["向右滑", "向右滑", "swipe a lyric", "右に滑らせ", "오른쪽으로 밀면", "desliza una sección"],
             ["段落拖动开关", "段落拖動開關", "Section Drag", "セクションドラッグ", "섹션 끌기", "interruptor de arrastrar"],
         ]
+        let guideNow = [
+            ["Command+Z", "Command+Z", "Command+Z", "Command+Z", "Command+Z", "Command+Z"],
+            ["浅红色遮罩", "淺紅色遮罩", "light red mask", "薄い赤の覆い", "옅은 붉은 가림", "máscara roja clara"],
+            ["段落拍数", "段落拍數", "section beat count", "セクションの拍数", "섹션 박자 수", "pulsos de la sección"],
+            ["歌曲信息下面的分界线", "歌曲資訊下面的分界線", "divider under the song info", "曲情報の下の区切り線", "곡 정보 아래 구분선", "línea bajo la información"],
+        ]
+        let guideImagineForbid = [
+            "可能无法撤销", "可能無法撤銷", "irreversible or wrong", "取り消せなかったり", "되돌릴 수 없거나", "puede no deshacerse", "cannot be undone",
+        ]
+        var undoLines = ["# Undo operations", ""]
         for (index, lang) in uiLangs.enumerated() {
             let guide = UsageGuideContent.sections(for: lang).map(\.bodyMarkdown).joined(separator: "\n")
             expect(!guide.isEmpty, "usage guide \(lang.rawValue) has body text")
@@ -2832,7 +3386,310 @@ enum SectionDragMathTests {
             for phrases in guideForbid {
                 expect(!guide.contains(phrases[index]), "usage guide \(lang.rawValue) does not say \(phrases[index])")
             }
+            for phrases in guideNow {
+                expect(guide.contains(phrases[index]), "usage guide \(lang.rawValue) names \(phrases[index])")
+            }
+            for phrase in guideImagineForbid {
+                expect(!guide.contains(phrase), "usage guide \(lang.rawValue) does not say Imagine cannot be undone (\(phrase))")
+            }
+            let actions = SongEditAction.guidePhrases(for: lang)
+            expectEqual(actions.count, SongEditAction.allCases.count, "\(lang.rawValue) lists every undo action")
+            undoLines.append("## \(lang.rawValue)")
+            for (action, phrase) in zip(SongEditAction.allCases, actions) {
+                expect(!phrase.isEmpty, "\(lang.rawValue) names \(action.rawValue)")
+                print("UNDO_OP \(lang.rawValue) \(action.rawValue) \(phrase)")
+                undoLines.append("- \(action.rawValue): \(phrase)")
+            }
+            undoLines.append("")
         }
+        if let scratch = ProcessInfo.processInfo.environment["SMELODY_SCRATCH"], !scratch.isEmpty {
+            let url = URL(fileURLWithPath: scratch).appendingPathComponent("undo-operations.md")
+            try? undoLines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+        }
+
+        let kept = SectionUndoSnapshot(id: "sec-a", body: "keep me", beatCount: 8)
+        let gone = SectionUndoSnapshot(id: "sec-b", body: "bring me back", beatCount: 4)
+        let beforeDelete = SongUndoSnapshot(id: "song-1", title: "Tune", beat: "4/4", sections: [kept, gone])
+        let afterDelete = SongUndoSnapshot(id: "song-1", title: "Tune", beat: "4/4", sections: [kept])
+        var deleteStack = SongEditUndoStack()
+        deleteStack.push(SongEditRecord(action: .deleteSection, changes: [.restore(beforeDelete)]))
+        let sectionBack = SongEditLibrary.applying(deleteStack.undo()!, to: [afterDelete])
+        expectEqual(sectionBack[0].sections.map(\.body), ["keep me", "bring me back"], "undo restores a deleted section")
+
+        let librarySong = SongUndoSnapshot(id: "song-2", title: "Whole", beat: "4/4", folderIsTrash: false, sections: [kept])
+        var trashStack = SongEditUndoStack()
+        trashStack.push(SongEditRecord(action: .moveSongToTrash, changes: [.restore(librarySong)]))
+        let songBack = SongEditLibrary.applying(trashStack.undo()!, to: [])
+        expectEqual(songBack.map(\.title), ["Whole"], "undo puts a removed song back in the library")
+        expectEqual(songBack[0].folderIsTrash, false, "the restored song is not left in the trash")
+
+        let beforeBeat = SongUndoSnapshot(id: "song-3", title: "Meter", beat: "4/4", sections: [kept])
+        let afterBeat = SongUndoSnapshot(id: "song-3", title: "Meter", beat: "3/4", sections: [kept])
+        var beatStack = SongEditUndoStack()
+        beatStack.push(SongEditRecord(action: .editSongBeat, changes: [.restore(beforeBeat)]))
+        let beatBack = SongEditLibrary.applying(beatStack.undo()!, to: [afterBeat])
+        expectEqual(beatBack[0].beat, "4/4", "undo restores a changed parameter")
+
+        let beforeImagine = SongUndoSnapshot(
+            id: "song-4",
+            title: "Old Title",
+            sections: [SectionUndoSnapshot(id: "sec-a", body: "old lyric")]
+        )
+        let afterImagine = SongUndoSnapshot(
+            id: "song-4",
+            title: "New Title",
+            sections: [SectionUndoSnapshot(id: "sec-a", body: "new lyric")]
+        )
+        var imagineStack = SongEditUndoStack()
+        imagineStack.push(SongEditRecord(action: .imagineWrite, changes: [.restore(beforeImagine)]))
+        let imagineBack = SongEditLibrary.applying(imagineStack.undo()!, to: [afterImagine])
+        expectEqual(imagineBack[0].title, "Old Title", "undo restores the title from before Imagine")
+        expectEqual(imagineBack[0].sections[0].body, "old lyric", "undo restores the lyric from before Imagine")
+
+        let base = SongUndoSnapshot(id: "song-5", title: "Base", beat: "4/4", sections: [SectionUndoSnapshot(id: "sec-a", body: "one")])
+        let afterParam = SongUndoSnapshot(id: "song-5", title: "Base", beat: "6/8", sections: [SectionUndoSnapshot(id: "sec-a", body: "one")])
+        let afterBoth = SongUndoSnapshot(id: "song-5", title: "Base", beat: "6/8", sections: [SectionUndoSnapshot(id: "sec-a", body: "two")])
+        var chain = SongEditUndoStack()
+        chain.push(SongEditRecord(action: .editSongBeat, changes: [.restore(base)]))
+        chain.push(SongEditRecord(action: .imagineWrite, changes: [.restore(afterParam)]))
+        var chainSongs = [afterBoth]
+        let firstUndo = chain.undo()!
+        chainSongs = SongEditLibrary.applying(firstUndo, to: chainSongs)
+        expectEqual(firstUndo.action, .imagineWrite, "the later action undoes first")
+        expectEqual(chainSongs[0].sections[0].body, "one", "first undo restores the Imagine lyric")
+        expectEqual(chainSongs[0].beat, "6/8", "first undo leaves the earlier parameter change")
+        let secondUndo = chain.undo()!
+        chainSongs = SongEditLibrary.applying(secondUndo, to: chainSongs)
+        expectEqual(secondUndo.action, .editSongBeat, "the earlier action undoes second")
+        expectEqual(chainSongs[0].beat, "4/4", "second undo restores the parameter")
+        expectEqual(chainSongs[0].sections[0].body, "one", "second undo keeps the lyric already restored")
+        expect(chain.undo() == nil, "the stack is empty after both undos")
+
+        let sectionFlight = ImagineFlight.section("sec-a")
+        expect(sectionFlight.blocks(sectionID: "sec-a"), "one section in flight blocks that section")
+        expect(!sectionFlight.blocks(sectionID: "sec-b"), "one section in flight leaves the others usable")
+        expect(ImagineFlight.song.blocks(sectionID: "sec-a"), "a whole-song request blocks every section")
+        expect(ImagineFlight.song.blocks(sectionID: "sec-b"), "a whole-song request blocks the other sections too")
+        expect(!ImagineFlight.idle.blocks(sectionID: "sec-a"), "finished or cancelled blocks none")
+
+        let firstRun = ImagineRunBook.start(previous: nil, songID: "song-a", flight: .section("sec-a"))
+        expectEqual(firstRun.generation, 1, "the first Imagine request is generation 1")
+        expect(ImagineRunBook.blocks(run: firstRun, songID: "song-a", sectionID: "sec-a"), "the session blocks the section in flight")
+        expect(!ImagineRunBook.blocks(run: firstRun, songID: "song-a", sectionID: "sec-b"), "the session leaves other sections of that song usable")
+        expect(!ImagineRunBook.blocks(run: firstRun, songID: "song-b", sectionID: "sec-a"), "another song is not blocked by this run")
+        expect(ImagineRunBook.isRunning(run: firstRun, songID: "song-a"), "the in-flight song is running")
+        expect(!ImagineRunBook.isRunning(run: firstRun, songID: "song-b"), "a different song is not running")
+        let newerRun = ImagineRunBook.start(previous: firstRun, songID: "song-a", flight: .song)
+        expectEqual(newerRun.generation, 2, "a newer Imagine request gets the next generation")
+        let staleFinish = ImagineRunBook.finish(current: newerRun, generation: firstRun.generation)
+        expect(!staleFinish.mayWrite, "a stale completion must not write")
+        expectEqual(staleFinish.run, newerRun, "a stale completion leaves the newer run in place")
+        expect(ImagineRunBook.blocks(run: staleFinish.run, songID: "song-a", sectionID: "sec-a"), "a stale completion leaves the newer flight blocking this section")
+        expect(ImagineRunBook.blocks(run: staleFinish.run, songID: "song-a", sectionID: "sec-b"), "a stale completion leaves the newer whole-song flight blocking every section")
+        let ownedFinish = ImagineRunBook.finish(current: staleFinish.run, generation: newerRun.generation)
+        expect(ownedFinish.mayWrite, "the current generation may write")
+        expect(ownedFinish.run?.flight == .idle, "finishing the current generation clears the flight")
+        expect(ownedFinish.run?.generation == newerRun.generation, "finishing keeps the generation")
+        expect(!ImagineRunBook.blocks(run: ownedFinish.run, songID: "song-a", sectionID: "sec-a"), "a finished run blocks nothing")
+        expect(!ImagineRunBook.isRunning(run: ownedFinish.run, songID: "song-a"), "a finished run is not still running")
+        let afterFinish = ImagineRunBook.start(previous: ownedFinish.run, songID: "song-a", flight: .section("sec-b"))
+        expect(afterFinish.generation > newerRun.generation, "the next request does not reuse a finished generation")
+        let cancelledRun = ImagineRunBook.cancel(current: afterFinish)
+        expect(cancelledRun?.generation == afterFinish.generation, "cancel keeps the generation")
+        expect(cancelledRun?.flight == .idle, "cancel clears the flight")
+        expect(!ImagineRunBook.isRunning(run: cancelledRun, songID: "song-a"), "cancel is not still running")
+        let parkedFinish = ImagineRunBook.finish(current: cancelledRun, generation: afterFinish.generation)
+        expect(!parkedFinish.mayWrite, "a completion after cancel must not write")
+        expect(parkedFinish.run?.generation == afterFinish.generation, "a late finish does not drop the cancelled generation")
+        expect(!ImagineRunBook.blocks(run: parkedFinish.run, songID: "song-a", sectionID: "sec-a"), "cancel then a late completion blocks nothing")
+        let restarted = ImagineRunBook.start(previous: parkedFinish.run, songID: "song-a", flight: .song)
+        expect(restarted.generation > afterFinish.generation, "a request after cancel does not reuse the cancelled generation")
+        expect(restarted.generation != 1, "cancel does not let the next request restart at generation 1")
+        let staleAfterCancel = ImagineRunBook.finish(current: restarted, generation: afterFinish.generation)
+        expect(!staleAfterCancel.mayWrite, "the cancelled generation must not write over the new request")
+        expect(staleAfterCancel.run == restarted, "a stale finish after cancel leaves the newer run in place")
+        expect(ImagineRunBook.blocks(run: staleAfterCancel.run, songID: "song-a", sectionID: "sec-a"), "a stale finish after cancel leaves the newer flight blocked")
+        expect(ImagineRunBook.blocks(run: staleAfterCancel.run, songID: "song-a", sectionID: "sec-b"), "a stale finish after cancel leaves every section of that flight blocked")
+        expect(ImagineRunBook.isRunning(run: staleAfterCancel.run, songID: "song-a"), "the newer flight is still running after the stale finish")
+        let onlyNew = ImagineRunBook.finish(current: staleAfterCancel.run, generation: restarted.generation)
+        expect(onlyNew.mayWrite, "only the generation started after cancel may write")
+        expect(!ImagineRunBook.blocks(run: onlyNew.run, songID: "song-a", sectionID: "sec-a"), "that generation's own finish clears the mask")
+        let tempoBefore = SongUndoSnapshot(id: "song-bpm", title: "Tempo", bpm: 120, musicalKey: "C Major")
+        expect(SongFieldUndo.committed(before: tempoBefore, bpm: 120, musicalKey: "C Major", field: .bpm) == nil, "leaving BPM unchanged records nothing")
+        let bpmUndo = SongFieldUndo.committed(before: tempoBefore, bpm: 90, musicalKey: "C Major", field: .bpm)
+        expect(bpmUndo?.bpm == 120, "leaving a changed BPM keeps the previous tempo")
+        var bpmStack = SongEditUndoStack()
+        bpmStack.push(SongEditRecord(action: .editSongBPM, changes: [.restore(bpmUndo!)]))
+        let bpmNow = SongUndoSnapshot(id: "song-bpm", title: "Tempo", bpm: 90, musicalKey: "C Major")
+        let bpmBack = SongEditLibrary.applying(bpmStack.undo()!, to: [bpmNow])
+        expect(bpmBack[0].bpm == 120, "undo restores BPM after the field is left")
+        expect(SongFieldUndo.committed(before: tempoBefore, bpm: 120, musicalKey: "C Major", field: .key) == nil, "leaving the key unchanged records nothing")
+        let keyUndo = SongFieldUndo.committed(before: tempoBefore, bpm: 120, musicalKey: "A Minor", field: .key)
+        expect(keyUndo?.musicalKey == "C Major", "leaving a changed key keeps the previous key")
+        var keyStack = SongEditUndoStack()
+        keyStack.push(SongEditRecord(action: .editSongKey, changes: [.restore(keyUndo!)]))
+        let keyNow = SongUndoSnapshot(id: "song-bpm", title: "Tempo", bpm: 120, musicalKey: "A Minor")
+        let keyBack = SongEditLibrary.applying(keyStack.undo()!, to: [keyNow])
+        expect(keyBack[0].musicalKey == "C Major", "undo restores the key after the field is left")
+        let clearedTempo = SongUndoSnapshot(id: "song-bpm", title: "Tempo", bpm: nil, musicalKey: nil)
+        expect(SongFieldUndo.committed(before: clearedTempo, bpm: nil, musicalKey: "", field: .key) == nil, "an empty key matches an unset key")
+        expect(SongFieldUndo.committed(before: clearedTempo, bpm: 100, musicalKey: nil, field: .bpm)?.bpm == nil, "the first BPM can be undone back to unset")
+        expect(!SongFieldUndo.discardsStaleFieldUndo(isLyricsEditor: true), "lyrics keep their own undo stack")
+        expect(SongFieldUndo.discardsStaleFieldUndo(isLyricsEditor: false), "BPM and key drop a stale field undo on re-entry")
+        let notesNow = SongUndoSnapshot(
+            id: "song-notes",
+            title: "Notes",
+            sections: [SectionUndoSnapshot(id: "sec-a", body: "lyric", notes: "after", translation: "old")]
+        )
+        expect(
+            SongFieldUndo.committedSectionText(current: notesNow, sectionID: "sec-a", field: .notes, before: "after") == nil,
+            "closing unchanged notes records nothing"
+        )
+        expect(
+            SongFieldUndo.committedSectionText(current: notesNow, sectionID: "missing", field: .notes, before: "before") == nil,
+            "a missing section does not record a notes undo"
+        )
+        let notesUndo = SongFieldUndo.committedSectionText(current: notesNow, sectionID: "sec-a", field: .notes, before: "before")
+        expect(notesUndo?.sections.first?.notes == "before", "closing notes keeps the previous text")
+        expect(notesUndo?.sections.first?.body == "lyric", "closing notes does not revert lyrics typed alongside")
+        expect(notesUndo?.sections.first?.translation == "old", "closing notes leaves the translation alone")
+        var notesStack = SongEditUndoStack()
+        notesStack.push(SongEditRecord(action: .editSectionNotes, changes: [.restore(notesUndo!)]))
+        let notesBack = SongEditLibrary.applying(notesStack.undo()!, to: [notesNow])
+        expect(notesBack[0].sections[0].notes == "before", "undo restores notes after the panel closes")
+        let translationUndo = SongFieldUndo.committedSectionText(
+            current: notesNow,
+            sectionID: "sec-a",
+            field: .translation,
+            before: "earlier"
+        )
+        expect(translationUndo?.sections.first?.translation == "earlier", "closing translation keeps the previous text")
+        expect(translationUndo?.sections.first?.notes == "after", "closing translation leaves notes alone")
+        var translationStack = SongEditUndoStack()
+        translationStack.push(SongEditRecord(action: .editSectionTranslation, changes: [.restore(translationUndo!)]))
+        let translationBack = SongEditLibrary.applying(translationStack.undo()!, to: [notesNow])
+        expect(translationBack[0].sections[0].translation == "earlier", "undo restores translation after the panel closes")
+        let ideaNow = SongUndoSnapshot(
+            id: "song-idea",
+            title: "Idea",
+            ideas: [
+                IdeaUndoSnapshot(id: "idea-a", content: "after", ideaType: "Setting"),
+                IdeaUndoSnapshot(id: "idea-b", content: "other", ideaType: "Note"),
+            ]
+        )
+        expect(
+            SongFieldUndo.committedIdeaText(current: ideaNow, ideaID: "idea-a", before: "after") == nil,
+            "leaving unchanged idea text records nothing"
+        )
+        expect(
+            SongFieldUndo.committedIdeaText(current: ideaNow, ideaID: "missing", before: "before") == nil,
+            "a missing idea does not record a text undo"
+        )
+        let ideaUndo = SongFieldUndo.committedIdeaText(current: ideaNow, ideaID: "idea-a", before: "before")
+        expect(ideaUndo?.ideas.first?.content == "before", "leaving idea text keeps the previous wording")
+        expect(ideaUndo?.ideas.first?.ideaType == "Setting", "leaving idea text does not revert its type")
+        expect(ideaUndo?.ideas.dropFirst().first?.content == "other", "leaving one idea leaves the others alone")
+        var ideaStack = SongEditUndoStack()
+        ideaStack.push(SongEditRecord(action: .editIdeaContent, changes: [.restore(ideaUndo!)]))
+        let ideaBack = SongEditLibrary.applying(ideaStack.undo()!, to: [ideaNow])
+        expect(ideaBack[0].ideas[0].content == "before", "undo restores idea text after the field is left")
+        var composerStack = SongEditUndoStack()
+        composerStack.push(SongEditRecord(action: .editIdeaContent, changes: [.composer(text: "draft")]))
+        let composerBack = SongEditLibrary.applying(composerStack.undo()!, to: [ideaNow])
+        expect(composerBack == [ideaNow], "an unsent idea draft undo does not rewrite the song")
+        expect(SongLanguageEdit.toggled(["ja"], code: "ja") == nil, "clicking the last language does not change the list")
+        expectEqual(SongLanguageEdit.toggled(["ja", "en"], code: "en") ?? [], ["ja"], "turning a language off drops only that language")
+        expectEqual(SongLanguageEdit.toggled(["ja"], code: "en") ?? [], ["ja", "en"], "turning a language on appends it")
+
+        let sourceRoots = [
+            URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent(),
+            URL(fileURLWithPath: "/Users/vlan_channel/.minimax-agent-cn/projects/SimpleMelody"),
+        ]
+        func shippedSource(_ relative: String) -> String {
+            for root in sourceRoots {
+                let url = root.appendingPathComponent(relative)
+                if let text = try? String(contentsOf: url, encoding: .utf8), text.contains("struct") {
+                    return text
+                }
+            }
+            return ""
+        }
+        let editorSource = shippedSource("SimpleMelody/Views/Editor/SongEditorView.swift")
+        let sectionSource = shippedSource("SimpleMelody/Views/Editor/SectionEditorView.swift")
+        let contentSource = shippedSource("SimpleMelody/Views/ContentView.swift")
+        expect(editorSource.contains("ImagineBusyMask"), "editor source names the Imagine mask")
+        expect(editorSource.contains("Color.red.opacity(0.16)"), "the mask is a light red overlay")
+        expect(editorSource.contains("imagineBlocked"), "the mask follows the blocked-section state")
+        expect(editorSource.contains("keyCode == 53"), "Command-Esc still uses the Escape key code")
+        expect(editorSource.contains(".command"), "Command-Esc still requires Command")
+        expect(editorSource.contains("ImagineRunBook.finish"), "editor finishes only the current Imagine generation")
+        expect(editorSource.contains("ImagineRunBook.start(previous: run"), "the next Imagine request continues from the kept generation")
+        expect(editorSource.contains("ImagineRunBook.cancel(current: run)"), "cancel stores the generation the book kept")
+        expect(editorSource.contains("SongLanguageEdit.toggled"), "language edits go through the pure toggle")
+        expect(editorSource.contains("SongFieldUndo.committed"), "BPM and key undo when the field is left")
+        expect(editorSource.contains("SongFieldUndo.discardsStaleFieldUndo"), "clicking back into BPM or key drops the stale field undo")
+        let confirmSource = sourceRoots.compactMap { root -> String? in
+            let url = root.appendingPathComponent("SimpleMelody/Settings/DeleteConfirmator.swift")
+            return try? String(contentsOf: url, encoding: .utf8)
+        }.first ?? ""
+        expect(confirmSource.contains("func confirm"), "delete confirmation source was read")
+        expect(!confirmSource.contains("此操作暂不可恢复"), "delete confirmation no longer says the action cannot be restored yet")
+        expect(!editorSource.contains("imagineFlight = .idle"), "editor does not clear the flight before the owner check")
+        expect(!editorSource.contains("@State private var imagineFlight"), "flight does not live on the recreated editor")
+        expect(!editorSource.contains("@State private var imagineTask"), "the Imagine task does not live on the recreated editor")
+        expect(!editorSource.contains("imagineCancel"), "leaving the editor does not stop Command-Esc")
+        expect(contentSource.contains("@StateObject private var imagineSession"), "ContentView owns the Imagine session")
+        expect(sectionSource.contains("ImagineBusyMask"), "the section view draws the light red mask")
+        expect(sectionSource.contains("imagineBlocked"), "the section view follows the blocked state")
+        expect(sectionSource.contains("SongFieldUndo.committedSectionText"), "notes and translation undo when that panel closes")
+        let ideaSource = shippedSource("SimpleMelody/Views/IdeaPanel/IdeaPanelView.swift")
+        expect(ideaSource.contains("SongFieldUndo.committedIdeaText"), "idea text undoes after the field is left")
+        expect(ideaSource.contains("dropsFieldUndoOnSessionEnd: true"), "leaving idea text drops the field undo")
+        expect(ideaSource.contains("recordComposer"), "the unsent idea draft undoes after the field is left")
+        expect(ideaSource.contains("composerFocused"), "the idea draft tracks focus")
+        expect(sectionSource.contains("dropsFieldUndoOnSessionEnd: true"), "closing notes or translation drops the field undo")
+        let pronunciationSource = shippedSource("SimpleMelody/Views/Pronunciation/PronunciationEditorView.swift")
+        expect(pronunciationSource.contains("func dismantleNSView"), "the text editor is torn down explicitly")
+        expect(pronunciationSource.contains("prepareForRemoval"), "removing the text editor resigns and clears its undo targets")
+        expect(pronunciationSource.contains("removeAllActions(withTarget:"), "window undo targets are cleared before the text view is released")
+        expect(!pronunciationSource.contains("yieldsSectionReorder"), "the lyrics box does not yield its drag to section reorder")
+        expect(!pronunciationSource.contains("beginSectionReorderDrag"), "the lyrics box does not start a section drag")
+        expect(pronunciationSource.contains("proposedWordHit"), "double-click past a line targets the last character")
+        expect(pronunciationSource.contains("selectionHighlightRects"), "a multi-line selection highlight is clipped per line")
+        let previewSource = shippedSource("SimpleMelody/Views/LyricsPreview/LyricsPreviewView.swift")
+        let settingsSource = shippedSource("SimpleMelody/Views/Settings/SettingsView.swift")
+        expect(previewSource.contains("== .ruby"), "preview has a 注音 branch")
+        expect(previewSource.contains("romajiRows"), "注音 preview asks the shipped romaji rows")
+        expect(previewSource.contains("orderedAnnotations"), "注音 preview reads ruby spans on the section")
+        expect(previewSource.contains("source: .notes"), "notes preview still uses the notes caption")
+        expect(settingsSource.contains("PreviewCaptionSource.ruby"), "settings offers the 注音 caption")
+        expect(settingsSource.contains("L(\"注音\")"), "the picker uses the existing 注音 key")
+        expect(settingsSource.contains("PreviewCaptionSource.notes"), "settings still offers notes")
+        expect(settingsSource.contains("PreviewCaptionSource.translation"), "settings still offers translation")
+        let settingsModel = sourceRoots.compactMap { root -> String? in
+            let url = root.appendingPathComponent("SimpleMelody/Settings/AppSettings.swift")
+            return try? String(contentsOf: url, encoding: .utf8)
+        }.first ?? ""
+        expect(settingsModel.contains("PreviewCaptionSource(rawValue: raw)"), "caption source reloads from its stored raw value")
+        expect(settingsModel.contains("self.previewCaptionSource = .notes"), "a missing caption source falls back to notes")
+        expect(editorSource.contains("mapsPressToSectionReorder"), "section reorder refuses a press that starts in a text box")
+        expect(!editorSource.contains("anchor: .center"), "section jumps do not center in the lyrics column")
+        expect(editorSource.contains("proxy.scrollTo(id, anchor: .top)"), "section jumps sit on the divider under the metadata")
+        expect(editorSource.contains("song.orderedSections.map(\\.id)"), "section move animation follows the sorted order")
+        expect(!editorSource.contains("song.sections.map(\\.id)"), "section move animation is not keyed to the unsorted id list")
+        expect(editorSource.contains("rowUnderPointer"), "only the row under the pointer starts a reorder drag")
+        expect(editorSource.contains("sectionRowID"), "collapsed reorder uses the tighter row when frames overlap")
+        expect(!editorSource.contains("applyFittedFrame"), "layout does not rewrite section frames")
+        expect(editorSource.contains("不要在 layout 里改这个视图的 frame"), "the row tracker keeps the warning against a layout loop")
+        expect(!previewSource.contains("anchor: .center"), "preview jumps do not center the section")
+        expect(previewSource.contains("anchor: .top"), "preview jumps use the top edge under the metadata")
+        expect(editorSource.contains("is NSTextView"), "section reorder treats text views as the text box")
+        expect(!editorSource.contains(".draggable(SectionIDPayload"), "the section card is not a drag source over the text box")
+        let bridgeSource = sourceRoots.compactMap { root -> String? in
+            let url = root.appendingPathComponent("SimpleMelody/Engine/SongEditUndoBridge.swift")
+            return try? String(contentsOf: url, encoding: .utf8)
+        }.first ?? ""
+        expect(bridgeSource.contains("text.window === NSApp.keyWindow"), "Command+Z does not message a text view that has left the window")
 
         print("----")
         print("passed=\(passed) failed=\(failed)")

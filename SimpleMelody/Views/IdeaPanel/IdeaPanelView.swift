@@ -2,14 +2,18 @@
 
 import SwiftUI
 import SwiftData
+import AppKit
 
 struct IdeaPanelView: View {
     @Environment(\.modelContext) private var context
+    @EnvironmentObject private var editUndo: SongEditUndoCenter
     @Bindable var song: Song
 
     @State private var ideaTypeFilter: String = "All"
     @State private var newIdeaContent: String = ""
     @State private var newIdeaType: String = "Inspiration"
+    @FocusState private var composerFocused: Bool
+    @State private var composerBaseline: String?
 
     var filteredIdeas: [SongIdea] {
         let base = song.orderedIdeas
@@ -31,6 +35,19 @@ struct IdeaPanelView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color(NSColor.controlBackgroundColor))
+        .onChange(of: composerFocused) { _, focused in
+            commitComposerFocus(focused)
+        }
+        .onChange(of: editUndo.composerRestore?.token) { _, _ in
+            guard let restore = editUndo.composerRestore else { return }
+            newIdeaContent = restore.text
+            if composerFocused {
+                composerBaseline = restore.text
+            }
+        }
+        .onDisappear {
+            commitComposerFocus(false)
+        }
     }
 
     // MARK: 头部
@@ -113,6 +130,7 @@ struct IdeaPanelView: View {
                 TextField(L("记录灵感、背景故事、设定..."), text: $newIdeaContent, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .lineLimit(1...5)
+                    .focused($composerFocused)
                     .onSubmit { addIdea() }
 
                 Button {
@@ -139,6 +157,7 @@ struct IdeaPanelView: View {
                     IdeaCard(idea: idea) {
                         delete(idea)
                     } onTypeChange: { newType in
+                        editUndo.record(.editIdeaType, songs: [song])
                         idea.ideaType = newType
                         try? context.save()
                     }
@@ -170,12 +189,33 @@ struct IdeaPanelView: View {
     private func addIdea() {
         let trimmed = newIdeaContent.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        editUndo.record(.addIdea, songs: [song])
         let idea = SongIdea(order: song.orderedIdeas.count, content: trimmed, ideaType: newIdeaType)
         idea.song = song
         song.ideas.append(idea)
         song.updatedAt = Date()
         try? context.save()
         newIdeaContent = ""
+        composerBaseline = composerFocused ? "" : nil
+    }
+
+    /// 离开草稿框后记一笔。添加成功就不把已经清空的草稿再记一次。
+    private func commitComposerFocus(_ focused: Bool) {
+        let before = composerBaseline
+        composerBaseline = focused ? newIdeaContent : nil
+        if !focused, let before, before != newIdeaContent {
+            editUndo.recordComposer(text: before)
+        }
+        guard focused else { return }
+        DispatchQueue.main.async {
+            guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return }
+            guard SongFieldUndo.discardsStaleFieldUndo(isLyricsEditor: editor is PassthroughTextView) else { return }
+            if let undo = editor.undoManager, undo !== editor.window?.undoManager {
+                undo.removeAllActions()
+            } else {
+                editor.undoManager?.removeAllActions(withTarget: editor)
+            }
+        }
     }
 
     private func delete(_ idea: SongIdea) {
@@ -185,6 +225,7 @@ struct IdeaPanelView: View {
         let preview = idea.content.prefix(20)
         let message = L("将删除条目") + "「\(preview)」"
         guard DeleteConfirmator.confirm(title: title, message: message) else { return }
+        editUndo.record(.deleteIdea, songs: [song])
         // 重新排序
         for i in song.orderedIdeas where i.order > idea.order {
             i.order -= 1
@@ -198,6 +239,7 @@ struct IdeaPanelView: View {
 
 private struct IdeaCard: View {
     @Environment(\.modelContext) private var context
+    @EnvironmentObject private var editUndo: SongEditUndoCenter
     @Bindable var idea: SongIdea
     let onDelete: () -> Void
     let onTypeChange: (String) -> Void
@@ -247,7 +289,11 @@ private struct IdeaCard: View {
                 text: $idea.content,
                 isFocused: .constant(false),
                 fontSize: 13,
-                minHeight: 30
+                minHeight: 30,
+                onEditingSessionEnd: { before in
+                    commitIdeaText(before: before)
+                },
+                dropsFieldUndoOnSessionEnd: true
             )
             .padding(6)
             .background(
@@ -272,6 +318,18 @@ private struct IdeaCard: View {
             RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(type.color.opacity(0.15), lineWidth: 1)
         )
+    }
+
+    /// 离开灵感正文后记一笔。输入过程中仍先撤回这次打字。
+    private func commitIdeaText(before: String) {
+        guard let song = idea.song else { return }
+        let current = SongUndoSnapshot.capture(song)
+        guard let snapshot = SongFieldUndo.committedIdeaText(
+            current: current,
+            ideaID: idea.id.uuidString,
+            before: before
+        ) else { return }
+        editUndo.recordRestore(.editIdeaContent, snapshot: snapshot)
     }
 }
 

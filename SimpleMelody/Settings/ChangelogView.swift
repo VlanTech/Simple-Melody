@@ -173,13 +173,79 @@ enum ChangelogContent {
 
 static let entries: [Entry] = [
         Entry(
+            version: "v1.8.5",
+            date: "2026-10-13",
+            isLatest: true,
+            bodyMarkdown: """
+【新增】
+• 段落里可以设定这一段的拍数。拍数按歌曲节拍对齐，一次加减一小节；没设过的段落按一小节算
+• 段落拍数写入歌词文件，可以导入导出;同步修改导入导出功能
+• 新增Command+Z实现更多的撤回操作
+• 优化了一些UI显示
+• 歌词预览的小字可以显示罗马音注音
+【修复】
+• 修复了一些Bug
+""",
+            bodyMarkdownZHT: """
+【新增】
+• 段落裡可以設定這一段的拍數。拍數按歌曲節拍對齊，一次加減一小節；沒設過的段落按一小節算
+• 段落拍數寫入歌詞檔，可以匯入匯出；同步修改匯入匯出功能
+• 新增 Command+Z 實現更多的撤回操作
+• 優化了一些 UI 顯示
+• 歌詞預覽的小字可以顯示羅馬音注音
+【修復】
+• 修正了一些 Bug
+""",
+            bodyMarkdownEN: """
+【New】
+• Each section can set its beat count. The count stays aligned to the song's meter and steps by one bar. A section that was never set counts as one bar
+• Section beat counts are written into the lyric file and can be imported and exported. Import and export were updated to match
+• Command+Z now undoes more actions
+• Some interface display was polished
+• Preview small text can show romaji readings
+【Fixed】
+• Fixed some bugs
+""",
+            bodyMarkdownJA: """
+【新機能】
+• 各セクションの拍数を設定できます。曲の拍子に揃え、一小節ずつ増減します。未設定は一小節です
+• セクションの拍数を歌詞ファイルに書き、読み込みと書き出しができます。読み込みと書き出しもそれに合わせて直しました
+• Command+Z で、より多くの操作を取り消せるようになりました
+• 一部の画面表示を整えました
+• プレビューの小字にローマ字の読みを表示できます
+【修正】
+• いくつかの不具合を直しました
+""",
+            bodyMarkdownKO: """
+【추가】
+• 각 섹션의 박자 수를 정할 수 있습니다. 곡의 박자에 맞추고 한 마디씩 늘리거나 줄입니다. 정하지 않은 섹션은 한 마디입니다
+• 섹션 박자 수를 가사 파일에 넣고 가져오고 내보낼 수 있습니다. 가져오기와 내보내기도 함께 고쳤습니다
+• Command+Z 로 더 많은 작업을 되돌릴 수 있습니다
+• 일부 화면 표시를 다듬었습니다
+• 미리보기 작은 글에 로마자 독음을 표시할 수 있습니다
+【수정】
+• 몇 가지 버그를 고쳤습니다
+""",
+            bodyMarkdownES: """
+【Nuevo】
+• Cada sección puede fijar sus pulsos. El número se alinea al compás y cambia de un compás en un compás. Una sección sin definir cuenta como un compás
+• Los pulsos de la sección se escriben en el archivo y se pueden importar y exportar. La importación y la exportación se actualizaron a la vez
+• Command+Z deshace más acciones
+• Se pulió parte de la interfaz
+• El texto pequeño de la vista previa puede mostrar lecturas en romaji
+【Corrección】
+• Se corrigieron algunos errores
+"""
+        ),
+        Entry(
             version: "v1.8.4",
             date: "2026-10-11",
-            isLatest: true,
+            isLatest: false,
             bodyMarkdown: """
 【修复】
 • 修复注音文字显示位置异常
 • 修复多处拖动交互异常
+• 修复了部分UI交互动画
 【改动】
 • 取消设置中的段落拖动开关。左键长按拖动重排段落；长按右键拖动（触控板双指拖动）向右打开 Imagine，向左打开删除
 • 触控板不按下的双指拖动也可以：向右打开 Imagine，向左打开删除。上下双指滑动仍滚动页面
@@ -188,6 +254,7 @@ static let entries: [Entry] = [
 【修復】
 • 修正注音文字顯示位置異常
 • 修正多處拖動互動異常
+• 修正了部分UI互動動畫
 【改動】
 • 取消設定中的段落拖動開關。左鍵長按拖動重排段落；長按右鍵拖動（觸控板雙指拖動）向右打開 Imagine，向左打開刪除
 • 觸控板不按下的雙指拖動也可以：向右打開 Imagine，向左打開刪除。上下雙指滑動仍滾動頁面
@@ -196,6 +263,7 @@ static let entries: [Entry] = [
 【Fixed】
 • Fixed furigana text showing in the wrong place
 • Fixed several drag interactions that behaved incorrectly
+• Fixed some UI interaction animations
 【Changed】
 • Removed the Section Drag switch in Settings. A left-button long-press drag reorders a section; a right-button long-press drag (two-finger drag on a trackpad) opens Imagine when dragged right and delete when dragged left
 • A two-finger drag on the trackpad also works without pressing down: right opens Imagine, left opens delete. A vertical two-finger slide still scrolls the page
@@ -204,6 +272,7 @@ static let entries: [Entry] = [
 【修正】
 • ふりがなの文字が表示される位置の異常を修正しました
 • ドラッグ操作の複数の異常を修正しました
+• 一部のUI操作のアニメーションを直しました
 【変更】
 • 設定のセクションドラッグのスイッチをやめました。左ボタンの長押しドラッグで並べ替え、右ボタンの長押しドラッグ（トラックパッドは二本指ドラッグ）では右へ動かすと Imagine、左へ動かすと削除が出ます
 • トラックパッドで押し込まず二本指でドラッグしても同じです。右で Imagine、左で削除。上下の二本指はこれまでどおりスクロールです
@@ -212,6 +281,7 @@ static let entries: [Entry] = [
 【수정】
 • 후리가나 글자가 표시되는 위치 이상을 고쳤습니다
 • 여러 곳의 드래그 조작 이상을 고쳤습니다
+• 일부 UI 상호작용 애니메이션을 고쳤습니다
 【변경】
 • 설정의 섹션 드래그 스위치를 없앴습니다. 왼쪽 버튼을 길게 눌러 끌면 순서를 바꾸고, 오른쪽 버튼을 길게 눌러 끌면(트랙패드는 두 손가락 드래그) 오른쪽으로 Imagine, 왼쪽으로 삭제가 열립니다
 • 트랙패드에서 누르지 않고 두 손가락으로 끌어도 같습니다. 오른쪽은 Imagine, 왼쪽은 삭제입니다. 위아래 두 손가락은 그대로 페이지를 스크롤합니다
@@ -220,6 +290,7 @@ static let entries: [Entry] = [
 【Corrección】
 • Se corrigió la posición anómala del texto de furigana
 • Se corrigieron varias interacciones de arrastre que fallaban
+• Se corrigieron algunas animaciones de interacción de la interfaz
 【Cambios】
 • Se quitó el interruptor de arrastrar secciones en Ajustes. Un arrastre largo con el botón izquierdo reordena; un arrastre largo con el botón derecho (dos dedos en el trackpad) abre Imagine hacia la derecha y eliminar hacia la izquierda
 • En el trackpad, arrastrar con dos dedos sin pulsar hace lo mismo: a la derecha Imagine, a la izquierda eliminar. Dos dedos en vertical siguen desplazando la página

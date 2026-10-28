@@ -202,7 +202,7 @@ struct SettingsView: View {
                                     Text(L("删除前显示确认弹窗"))
                                         .appFont(13, weight: .medium)
                                         .lineLimit(1)
-                                    Text(L("删除歌曲、段落、灵感前提示确认（暂不可恢复）"))
+                                    Text(L("删除歌曲、段落或灵感前先确认"))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                         .lineLimit(2)
@@ -308,6 +308,7 @@ struct SettingsView: View {
                             Picker("", selection: $appSettings.previewCaptionSource) {
                                 Text(L("笔记")).tag(PreviewCaptionSource.notes)
                                 Text(L("译文")).tag(PreviewCaptionSource.translation)
+                                Text(L("注音")).tag(PreviewCaptionSource.ruby)
                             }
                             .pickerStyle(.segmented)
                             .labelsHidden()

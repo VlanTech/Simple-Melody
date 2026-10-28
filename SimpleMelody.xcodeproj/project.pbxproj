@@ -45,6 +45,8 @@
 		A001000000000000000000EF /* ImagineWorkflow.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000EF /* ImagineWorkflow.swift */; };
 		A001000000000000000000EE /* UpdateChecker.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000EE /* UpdateChecker.swift */; };
 		A001000000000000000000F0 /* LyricsRubyMath.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000F0 /* LyricsRubyMath.swift */; };
+		A001000000000000000000F1 /* SongEditUndo.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000F1 /* SongEditUndo.swift */; };
+		A001000000000000000000F2 /* SongEditUndoBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000F2 /* SongEditUndoBridge.swift */; };
 /* End PBXBuildFile section */
 		A001000000000000000000D5 /* SongFolder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000D5 /* SongFolder.swift */; };
 		A001000000000000000000D6 /* BeatPreset.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000D6 /* BeatPreset.swift */; };
@@ -91,6 +93,8 @@
 		B001000000000000000000EF /* ImagineWorkflow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImagineWorkflow.swift; sourceTree = "<group>"; };
 		B001000000000000000000EE /* UpdateChecker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateChecker.swift; sourceTree = "<group>"; };
 		B001000000000000000000F0 /* LyricsRubyMath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsRubyMath.swift; sourceTree = "<group>"; };
+		B001000000000000000000F1 /* SongEditUndo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongEditUndo.swift; sourceTree = "<group>"; };
+		B001000000000000000000F2 /* SongEditUndoBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongEditUndoBridge.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 		B001000000000000000000D5 /* SongFolder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongFolder.swift; sourceTree = "<group>"; };
 		B001000000000000000000D6 /* BeatPreset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BeatPreset.swift; sourceTree = "<group>"; };
@@ -173,6 +177,8 @@
 				B001000000000000000000ED /* SongUICopy.swift */,
 				B001000000000000000000EF /* ImagineWorkflow.swift */,
 				B001000000000000000000F0 /* LyricsRubyMath.swift */,
+				B001000000000000000000F1 /* SongEditUndo.swift */,
+				B001000000000000000000F2 /* SongEditUndoBridge.swift */,
 			);
 			path = Engine;
 			sourceTree = "<group>";
@@ -385,6 +391,8 @@
 				A001000000000000000000EF /* ImagineWorkflow.swift in Sources */,
 				A001000000000000000000EE /* UpdateChecker.swift in Sources */,
 				A001000000000000000000F0 /* LyricsRubyMath.swift in Sources */,
+				A001000000000000000000F1 /* SongEditUndo.swift in Sources */,
+				A001000000000000000000F2 /* SongEditUndoBridge.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -531,7 +539,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.8.4;
+				MARKETING_VERSION = 1.8.5;
 				PRODUCT_BUNDLE_IDENTIFIER = com.simplemelody.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -559,7 +567,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.8.4;
+				MARKETING_VERSION = 1.8.5;
 				PRODUCT_BUNDLE_IDENTIFIER = com.simplemelody.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;

@@ -18,7 +18,7 @@ enum DeleteConfirmator {
 
         let alert = NSAlert()
         alert.messageText = L("确认删除")
-        alert.informativeText = "\(message)\n\n\(title)\n\n\(L("此操作暂不可恢复"))"
+        alert.informativeText = [message, title].filter { !$0.isEmpty }.joined(separator: "\n\n")
         alert.alertStyle = .warning
         alert.addButton(withTitle: L("删除"))
         alert.addButton(withTitle: L("取消"))

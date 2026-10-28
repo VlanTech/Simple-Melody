@@ -103,6 +103,83 @@ enum LyricsRubyMath {
         return rect
     }
 
+    /// 换行、回车、行分隔、段分隔。这些字形没有笔画，系统却会把选区底色铺满这一行剩下的空白。
+    static func isLineBreak(_ character: UInt16) -> Bool {
+        character == 10 || character == 13 || character == 0x2028 || character == 0x2029
+    }
+
+    /// 这一行既有字又有换行时，返回换行字形的起点（容器坐标）。
+    /// 空行、或这一行没有换行，返回 nil：前者仍要看见空行被选中，后者系统本来就不会铺到行尾。
+    static func selectionTextEndX(lineMinX: CGFloat, glyphLocations: [(character: UInt16, x: CGFloat)]) -> CGFloat? {
+        var sawGlyph = false
+        var breakX: CGFloat?
+        for item in glyphLocations {
+            if isLineBreak(item.character) {
+                if breakX == nil {
+                    breakX = lineMinX + item.x
+                }
+                continue
+            }
+            sawGlyph = true
+        }
+        guard sawGlyph, let breakX else { return nil }
+        return breakX
+    }
+
+    /// 双击落在换行上时，改点这一行最后一个字。空行和已经点在字上的不改。
+    static func proposedWordHit(in text: NSString, proposed: NSRange) -> NSRange {
+        let length = text.length
+        guard length > 0, proposed.location != NSNotFound else { return proposed }
+        let start = min(max(proposed.location, 0), length)
+        if start < length {
+            let spanEnd = min(length, start + max(proposed.length, 0))
+            let checks = spanEnd > start ? start..<spanEnd : start..<(start + 1)
+            for index in checks where !isLineBreak(text.character(at: index)) {
+                return proposed
+            }
+        }
+        guard start > 0 else { return proposed }
+        let previous = start - 1
+        if isLineBreak(text.character(at: previous)) { return proposed }
+        return NSRange(location: previous, length: 1)
+    }
+
+    /// 选区底色裁到 `textEndX`。`textEndX` 为空则原样返回。整段都在行尾空白里时返回 nil，不涂。
+    static func selectionHighlightRect(proposed: CGRect, textEndX: CGFloat?) -> CGRect? {
+        guard let textEndX else { return proposed }
+        if proposed.minX >= textEndX - 0.5 { return nil }
+        let maxX = min(proposed.maxX, textEndX)
+        let width = maxX - proposed.minX
+        if width <= 0.5 { return nil }
+        return CGRect(x: proposed.minX, y: proposed.minY, width: width, height: proposed.height)
+    }
+
+    /// 一行的竖向范围，以及有字时换行的起点。空行的 `textEndX` 为空。
+    struct SelectionLineBand: Equatable {
+        var minY: CGFloat
+        var maxY: CGFloat
+        var textEndX: CGFloat?
+    }
+
+    /// 系统会把选中的后续整行收成一个大矩形。按行切开再各自裁到行尾，避免长行被短行截断。
+    /// 没有对上任何一行时返回 nil，调用方保留原矩形。对上了但全是行尾空白时返回空数组。
+    static func selectionHighlightRects(proposed: CGRect, lines: [SelectionLineBand]) -> [CGRect]? {
+        var matched = false
+        var kept: [CGRect] = []
+        for line in lines {
+            let top = max(proposed.minY, line.minY)
+            let bottom = min(proposed.maxY, line.maxY)
+            guard bottom - top > 0.5 else { continue }
+            matched = true
+            let slice = CGRect(x: proposed.minX, y: top, width: proposed.width, height: bottom - top)
+            if let clipped = selectionHighlightRect(proposed: slice, textEndX: line.textEndX) {
+                kept.append(clipped)
+            }
+        }
+        if !matched { return nil }
+        return kept
+    }
+
     enum PointerKind: Equatable {
         case iBeam
         case arrow

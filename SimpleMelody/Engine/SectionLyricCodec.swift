@@ -101,6 +101,8 @@ struct SectionLyricSnapshot: Equatable {
     var translation: String
     var notes: String
     var ruby: String = ""
+    /// 文件里的拍数。0 表示这一段没写 Beats。
+    var beatCount: Int = 0
 }
 
 /// 一次文本导出写哪些块。歌曲信息始终写入，否则文件无法再导入。
@@ -110,10 +112,12 @@ struct SongExportOptions: Equatable {
     var ruby: Bool = true
     var notes: Bool = true
     var ideas: Bool = true
+    /// 段落拍数 `Beats:`。歌曲拍号 `Beat:` 不归这一项。
+    var beats: Bool = true
 
     static let all = SongExportOptions()
 
-    var includesLyricsSection: Bool { lyrics || translation || ruby || notes }
+    var includesLyricsSection: Bool { lyrics || translation || ruby || notes || beats }
     /// 注音依附歌词；只有注音、没有歌词正文的文件无法往返导入。
     var writesLyricBody: Bool { lyrics || ruby }
     var includesAnything: Bool { includesLyricsSection || ideas }
@@ -124,6 +128,11 @@ enum SectionLyricCodec {
     static let translationExportLabel = "Translation"
     /// 与创意写回相同：每条注音一行，汉字和读音用全角竖线分开。
     static let rubyExportLabel = "Ruby"
+
+    /// 歌曲拍号。按内容导出取消段落拍数时，这一行仍然要写。
+    static func songMeterLine(_ beat: String) -> String {
+        "Beat: \(beat.isEmpty ? "4/4" : beat)"
+    }
 
     static func isTranslationMarker(_ trimmed: String) -> Bool {
         let key = markerKey(trimmed).lowercased()
@@ -179,6 +188,26 @@ enum SectionLyricCodec {
         return lines
     }
 
+    /// 文件里的拍数收成能打的整小节。没写 Beats 时保持 0，不当成已经设过。
+    static func storedBeatCount(parsed: Int, meter: String) -> Int {
+        guard parsed > 0 else { return 0 }
+        return SectionDragMath.alignedSectionBeatCount(stored: parsed, meter: meter)
+    }
+
+    /// `Beats: 16` 或 `拍数: 16`。歌曲节拍 `Beat: 4/4` 不是这一段的拍数。
+    static func sectionBeatCount(in trimmed: String) -> Int? {
+        let line = trimmed.trimmingCharacters(in: .whitespaces)
+        guard let colon = line.firstIndex(where: { $0 == ":" || $0 == "：" }) else { return nil }
+        let key = line[..<colon].trimmingCharacters(in: .whitespaces)
+        let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+        let folded = key.lowercased()
+        guard folded == "beats" || key == "拍数" || key == "拍數" || key == "拍子数" || key == "拍子數" else {
+            return nil
+        }
+        guard let count = Int(value), count > 0 else { return nil }
+        return count
+    }
+
     static func encode(
         marker: String,
         body: String,
@@ -186,9 +215,15 @@ enum SectionLyricCodec {
         notes: String,
         notesLabel: String,
         ruby: String = "",
+        beatCount: Int = 0,
+        meter: String = "",
         options: SongExportOptions = .all
     ) -> [String] {
         var lines: [String] = [marker]
+        if options.beats {
+            let played = SectionDragMath.alignedSectionBeatCount(stored: beatCount, meter: meter)
+            lines.append("  Beats: \(played)")
+        }
         if options.writesLyricBody {
             if body.isEmpty {
                 lines.append("  ")
@@ -217,6 +252,7 @@ enum SectionLyricCodec {
         var translation: [String] = []
         var notes: [String] = []
         var ruby: [String] = []
+        var beatCount = 0
         enum Block { case body, translation, notes, ruby }
         var block: Block = .body
 
@@ -227,7 +263,8 @@ enum SectionLyricCodec {
                 body: body.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines),
                 translation: translation.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines),
                 notes: notes.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines),
-                ruby: ruby.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                ruby: ruby.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines),
+                beatCount: beatCount
             ))
         }
 
@@ -237,6 +274,7 @@ enum SectionLyricCodec {
             translation = []
             notes = []
             ruby = []
+            beatCount = 0
             block = .body
         }
 
@@ -264,6 +302,10 @@ enum SectionLyricCodec {
             }
             if isNotesMarker(trimmed, extraLabels: extraNotesLabels) {
                 block = .notes
+                continue
+            }
+            if let beats = sectionBeatCount(in: trimmed) {
+                beatCount = beats
                 continue
             }
             switch block {

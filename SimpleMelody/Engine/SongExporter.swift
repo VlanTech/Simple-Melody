@@ -46,7 +46,7 @@ enum SongExporter {
             lines.append("Key: \(key)")
         }
         // v1.6: 节拍（位于调式之后）
-        lines.append("Beat: \(song.beat.isEmpty ? "4/4" : song.beat)")
+        lines.append(SectionLyricCodec.songMeterLine(song.beat))
         // 语言用逗号分隔的 code（导入时直接识别）
         if !song.languages.isEmpty {
             lines.append("Languages: " + song.languages.joined(separator: ", "))
@@ -76,6 +76,8 @@ enum SongExporter {
                     notes: section.notes,
                     notesLabel: L("段落笔记"),
                     ruby: ruby,
+                    beatCount: section.beatCount,
+                    meter: song.beat,
                     options: options
                 ))
                 lines.append("")
@@ -547,6 +549,7 @@ enum SongImporter {
                 notes: sec.notes,
                 translation: sec.translation
             )
+            section.beatCount = SectionLyricCodec.storedBeatCount(parsed: sec.beatCount, meter: beat)
             section.song = song
             song.sections.append(section)
             if !sec.ruby.isEmpty {

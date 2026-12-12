@@ -21,6 +21,15 @@ enum SongExporter {
         language: AppLanguage = .simplifiedChinese,
         options: SongExportOptions = .all
     ) -> String {
+        SongTextFormat.encode(SongContentSnapshot(song), options: options)
+    }
+
+    /// 旧格式样例和兼容检查使用；实际导出统一写入带版本的协议。
+    static func exportLegacyFullText(
+        _ song: Song,
+        language: AppLanguage = .simplifiedChinese,
+        options: SongExportOptions = .all
+    ) -> String {
         var lines: [String] = []
         let separator = String(repeating: "=", count: 50)
 
@@ -141,150 +150,256 @@ extension SongExporter {
         var totalProcessed: Int { success + failed.count }
     }
 
-    /// 一键备份所有歌曲到指定文件夹
-    ///   - songs: 要备份的歌曲列表
-    ///   - folderURL: 目标文件夹 URL
-    /// - Returns: 备份结果（成功数和失败详情）
-    static func backupAll(songs: [Song], to folderURL: URL) -> BackupResult {
-        var result = BackupResult()
+    /// 已在模型所属执行环境渲染的歌曲。后台备份只接触这些值。
+    struct BackupSong: Sendable {
+        let id: UUID
+        let title: String
+        let text: String
+    }
 
-        // 创建时间戳子目录（避免同一天多次备份覆盖）
-        let dateFormatter = DateFormatter()
-        dateFormatter.dateFormat = "yyyy-MM-dd_HH-mm"
-        let timestamp = dateFormatter.string(from: Date())
-        let backupFolder = folderURL.appendingPathComponent("SimpleMelody_Backup_\(timestamp)", isDirectory: true)
+    struct BackupFolder: Sendable {
+        let id: UUID
+        let name: String
+        let songs: [BackupSong]
+        let children: [BackupFolder]
+    }
 
-        // 创建文件夹
-        do {
-            try FileManager.default.createDirectory(at: backupFolder, withIntermediateDirectories: true)
-        } catch {
-            // 失败：所有歌曲都失败
-            for song in songs {
-                result.failed.append((song, error))
+    struct LibrarySnapshot: Sendable {
+        let rootFolders: [BackupFolder]
+        let rootSongs: [BackupSong]
+        var archiveJSON: String? = nil
+
+        var songCount: Int {
+            func count(_ folder: BackupFolder) -> Int {
+                folder.songs.count + folder.children.reduce(0) { $0 + count($1) }
             }
-            return result
+            return rootSongs.count + rootFolders.reduce(0) { $0 + count($1) }
         }
+    }
 
-        // 逐首导出
+    struct BackupFailure: Sendable {
+        enum Item: Sendable, Equatable { case song, directory, archive }
+        let item: Item
+        let relativePath: String
+        let message: String
+    }
+
+    /// 与旧的文件夹导出结果分开，跨线程时不携带 Song 或 Error 对象。
+    struct LibraryBackupResult: Sendable {
+        var directoryURL: URL?
+        var archiveURL: URL?
+        var archivedSongCount: Int?
+        var success = 0
+        var failures: [BackupFailure] = []
+        let expectedSongs: Int
+
+        var failedSongCount: Int { failures.filter { $0.item == .song }.count }
+        var totalProcessed: Int { success + failedSongCount }
+        var isComplete: Bool { failures.isEmpty && success == expectedSongs }
+    }
+
+    /// 在主执行环境读取模型并形成完整值快照，之后可安全交给后台写文件。
+    /// 歌曲文本沿用现有导出格式；这里不改变文本协议。
+    @MainActor
+    static func captureLibrarySnapshot(songs: [Song], folders: [SongFolder]) throws -> LibrarySnapshot {
+        let regularFolders = folders.filter { !$0.isSystem }
+        let folderIDs = Set(regularFolders.map(\.id))
+        let rootModels = regularFolders.filter { $0.parent == nil }
+        var visited = Set<UUID>()
+
+        func ordered(_ models: [Song]) -> [Song] {
+            models.sorted {
+                $0.sortOrder == $1.sortOrder ? $0.id.uuidString < $1.id.uuidString : $0.sortOrder < $1.sortOrder
+            }
+        }
+        func capture(_ song: Song) -> BackupSong {
+            BackupSong(id: song.id, title: song.title.isEmpty ? L("未命名") : song.title, text: exportFullText(song))
+        }
+        func captureFolder(_ folder: SongFolder) throws -> BackupFolder {
+            guard visited.insert(folder.id).inserted else {
+                throw backupHierarchyError(folder.name)
+            }
+            let children = regularFolders.filter { $0.parent?.id == folder.id }.sorted {
+                $0.sortOrder == $1.sortOrder ? $0.id.uuidString < $1.id.uuidString : $0.sortOrder < $1.sortOrder
+            }
+            return BackupFolder(
+                id: folder.id,
+                name: folder.name,
+                songs: ordered(songs.filter { $0.folder?.id == folder.id }).map(capture),
+                children: try children.map(captureFolder)
+            )
+        }
+        let roots = rootModels.sorted {
+            $0.sortOrder == $1.sortOrder ? $0.id.uuidString < $1.id.uuidString : $0.sortOrder < $1.sortOrder
+        }
+        let capturedFolders = try roots.map(captureFolder)
+        // 无根的循环、悬空父关系或不完整 fetch 不能变成一份“成功”的不完整备份。
+        guard visited == folderIDs else {
+            throw backupHierarchyError(regularFolders.filter { !visited.contains($0.id) }.map(\.name).joined(separator: ", "))
+        }
         for song in songs {
-            let safeTitle = song.title.isEmpty ? L("未命名") : song.title
-            // 文件名清洗（去掉非法字符）
-            let safeFileName = safeTitle
-                .replacingOccurrences(of: "/", with: "_")
-                .replacingOccurrences(of: ":", with: "_")
-                .replacingOccurrences(of: "\n", with: " ")
-            let fileURL = backupFolder.appendingPathComponent("\(safeFileName).smelody.txt")
+            if let folder = song.folder, !folder.isSystem, !folderIDs.contains(folder.id) {
+                throw backupHierarchyError(folder.name)
+            }
+        }
+        let archive = try LibraryArchive.capture(songs: songs, folders: folders)
+        return LibrarySnapshot(rootFolders: capturedFolders, rootSongs: ordered(songs.filter { $0.folder == nil }).map(capture),
+                               archiveJSON: String(decoding: try archive.encoded(), as: UTF8.self))
+    }
 
+    private static func backupHierarchyError(_ detail: String) -> NSError {
+        NSError(domain: "SimpleMelody.Backup", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "Invalid or incomplete folder hierarchy: \(detail)"
+        ])
+    }
+
+    /// 旧的平面备份入口也先形成值快照，不再借文件名区分歌曲。
+    @MainActor
+    static func backupAll(songs: [Song], to folderURL: URL) -> LibraryBackupResult {
+        let snapshot = LibrarySnapshot(rootFolders: [], rootSongs: songs.map {
+            BackupSong(id: $0.id, title: $0.title.isEmpty ? L("未命名") : $0.title, text: exportFullText($0))
+        })
+        return backupLibrary(snapshot, to: folderURL)
+    }
+
+    /// 文件系统边界可注入失败，测试不依赖管理员身份或目录权限差异。
+    struct BackupFileOperations: Sendable {
+        let createDirectory: @Sendable (URL) throws -> Void
+        let writeText: @Sendable (String, URL) throws -> Void
+
+        static let live = BackupFileOperations(
+            createDirectory: { try FileManager.default.createDirectory(at: $0, withIntermediateDirectories: false) },
+            writeText: { text, destination in
+                let temporary = destination.deletingLastPathComponent().appendingPathComponent(".backup-\(UUID().uuidString).tmp")
+                defer { try? FileManager.default.removeItem(at: temporary) }
+                // 同目录原子重命名；moveItem 拒绝覆盖已存在的文件。
+                try Data(text.utf8).write(to: temporary, options: .withoutOverwriting)
+                try FileManager.default.moveItem(at: temporary, to: destination)
+            }
+        )
+    }
+
+    /// 后台只写值快照，不访问 ModelContext、模型关系或本地化单例。
+    static func backupLibrary(
+        _ snapshot: LibrarySnapshot,
+        to folderURL: URL,
+        date: Date = Date(),
+        operations: BackupFileOperations = .live
+    ) -> LibraryBackupResult {
+        var result = LibraryBackupResult(expectedSongs: snapshot.songCount)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        let name = "SimpleMelody_Backup_\(formatter.string(from: date))_\(UUID().uuidString)"
+        let backupFolder = folderURL.appendingPathComponent(name, isDirectory: true)
+        result.directoryURL = backupFolder
+
+        func songName(_ song: BackupSong) -> String {
+            "\(backupPathComponent(song.title, fallback: "Untitled"))--\(song.id.uuidString).smelody.txt"
+        }
+        func folderName(_ folder: BackupFolder) -> String {
+            "\(backupPathComponent(folder.name, fallback: "Folder"))--\(folder.id.uuidString)"
+        }
+        func fail(_ item: BackupFailure.Item, _ path: String, _ error: Error) {
+            result.failures.append(BackupFailure(item: item, relativePath: path, message: error.localizedDescription))
+        }
+        func skippedFolder(_ folder: BackupFolder, path: String, error: Error) {
+            fail(.directory, path, error)
+            for song in folder.songs { fail(.song, path + "/" + songName(song), error) }
+            for child in folder.children { skippedFolder(child, path: path + "/" + folderName(child), error: error) }
+        }
+        func writeSong(_ song: BackupSong, at directory: URL, path: String) {
+            let filename = songName(song)
+            let destination = directory.appendingPathComponent(filename)
             do {
-                let text = exportFullText(song)
-                try text.write(to: fileURL, atomically: true, encoding: .utf8)
+                try operations.writeText(song.text, destination)
                 result.success += 1
             } catch {
-                result.failed.append((song, error))
+                fail(.song, path.isEmpty ? filename : path + "/" + filename, error)
             }
         }
-
-        return result
-    }
-
-    // MARK: v1.5: 文件夹级备份/导出（保留嵌套结构）
-
-    /// 库备份快照（从 ModelContext 拷贝出来的纯数据，可跨线程使用）
-    struct LibrarySnapshot {
-        let rootFolders: [SongFolder]
-        let rootSongs: [Song]
-        let allFolders: [SongFolder]
-        let allSongs: [Song]
-    }
-
-    /// 备份整个曲目库（保留文件夹层级）
-    static func backupLibrary(
-        rootFolders: [SongFolder],
-        rootSongs: [Song],
-        to folderURL: URL
-    ) -> BackupResult {
-        var result = BackupResult()
-        let timestamp = filenameTimestamp()
-        let backupFolder = folderURL.appendingPathComponent("SimpleMelody_Backup_\(timestamp)", isDirectory: true)
-        let fileManager = FileManager.default
-        do {
-            try fileManager.createDirectory(at: backupFolder, withIntermediateDirectories: true)
-        } catch {
-            for song in rootSongs {
-                result.failed.append((song, error))
+        func writeFolder(_ folder: BackupFolder, at parent: URL, path: String) {
+            let name = folderName(folder)
+            let relativePath = path.isEmpty ? name : path + "/" + name
+            let directory = parent.appendingPathComponent(name, isDirectory: true)
+            do {
+                try operations.createDirectory(directory)
+            } catch {
+                skippedFolder(folder, path: relativePath, error: error)
+                return
             }
+            for song in folder.songs { writeSong(song, at: directory, path: relativePath) }
+            for child in folder.children { writeFolder(child, at: directory, path: relativePath) }
+        }
+        do {
+            try operations.createDirectory(backupFolder)
+        } catch {
+            fail(.directory, name, error)
+            for song in snapshot.rootSongs { fail(.song, songName(song), error) }
+            for folder in snapshot.rootFolders { skippedFolder(folder, path: folderName(folder), error: error) }
             return result
         }
-
-        // 备份根目录歌曲（不在任何文件夹里）
-        for song in rootSongs {
-            writeSongFile(song, to: backupFolder, result: &result)
-        }
-
-        // 备份所有文件夹
-        for folder in rootFolders {
-            let safeName = sanitizeFileName(folder.name)
-            let subFolderURL = backupFolder.appendingPathComponent(safeName, isDirectory: true)
+        if let json = snapshot.archiveJSON {
+            let filename = "library.smelody-backup.json"
+            let destination = backupFolder.appendingPathComponent(filename)
             do {
-                try fileManager.createDirectory(at: subFolderURL, withIntermediateDirectories: true)
-                writeFolderBackup(folder, to: subFolderURL, result: &result)
-            } catch {
-                if let first = folder.orderedSongs.first {
-                    result.failed.append((first, error))
-                }
-            }
+                try operations.writeText(json, destination)
+                result.archiveURL = destination
+                result.archivedSongCount = try LibraryArchive.decode(Data(json.utf8)).songs.count
+            } catch { fail(.archive, filename, error) }
         }
-
+        for song in snapshot.rootSongs { writeSong(song, at: backupFolder, path: "") }
+        for folder in snapshot.rootFolders { writeFolder(folder, at: backupFolder, path: "") }
         return result
     }
 
-    /// 递归写文件夹内容
-    private static func writeFolderBackup(
-        _ folder: SongFolder,
-        to baseURL: URL,
-        result: inout BackupResult
-    ) {
-        let fileManager = FileManager.default
-        for song in folder.orderedSongs {
-            writeSongFile(song, to: baseURL, result: &result)
+    /// 控制长度并移除路径控制字符；稳定 UUID 负责区分同名及清洗后同名内容。
+    private static func backupPathComponent(_ name: String, fallback: String) -> String {
+        var sanitized = ""
+        for scalar in name.unicodeScalars {
+            let replacement: String
+            if scalar == "/" || scalar == ":" || scalar == "\\" || CharacterSet.controlCharacters.contains(scalar) {
+                replacement = "_"
+            } else {
+                replacement = String(scalar)
+            }
+            if sanitized.utf8.count + replacement.utf8.count > 120 { break }
+            sanitized += replacement
         }
-        // 子文件夹（用 modelContext 查）
-        let folderID = folder.id
-        let childPredicate = #Predicate<SongFolder> { sub in
-            sub.parent?.id == folderID
-        }
-        let children = (try? folder.modelContext?.fetch(
-            FetchDescriptor<SongFolder>(predicate: childPredicate)
-        )) ?? []
-        for child in children {
-            let childURL = baseURL.appendingPathComponent(sanitizeFileName(child.name), isDirectory: true)
-            try? fileManager.createDirectory(at: childURL, withIntermediateDirectories: true)
-            writeFolderBackup(child, to: childURL, result: &result)
-        }
-    }
-
-    /// 写一首歌曲到文件
-    private static func writeSongFile(_ song: Song, to baseURL: URL, result: inout BackupResult) {
-        let safeTitle = song.title.isEmpty ? L("未命名") : song.title
-        let safeFileName = sanitizeFileName(safeTitle)
-        let fileURL = baseURL.appendingPathComponent("\(safeFileName).smelody.txt")
-        do {
-            let text = exportFullText(song)
-            try text.write(to: fileURL, atomically: true, encoding: .utf8)
-            result.success += 1
-        } catch {
-            result.failed.append((song, error))
-        }
-    }
-
-    /// 清洗文件名非法字符
-    private static func sanitizeFileName(_ name: String) -> String {
-        name.replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: ":", with: "_")
-            .replacingOccurrences(of: "\n", with: " ")
+        sanitized = sanitized.trimmingCharacters(in: .whitespacesAndNewlines)
+        if sanitized.isEmpty || sanitized == "." || sanitized == ".." { return fallback }
+        if sanitized.hasPrefix(".") { sanitized = "_" + sanitized }
+        return sanitized
     }
 
     /// 导出文件夹（不含时间戳）
+    /// 批量导出只读取选中的歌曲，不创建临时模型或改动真实文件夹关系。
+    @MainActor
+    static func exportSelected(
+        _ songs: [Song], to baseURL: URL,
+        operations: BackupFileOperations = .live
+    ) -> BackupResult {
+        var result = BackupResult()
+        guard !songs.isEmpty else { return result }
+        let scoped = baseURL.startAccessingSecurityScopedResource()
+        defer { if scoped { baseURL.stopAccessingSecurityScopedResource() } }
+        let directory = baseURL.appendingPathComponent("SimpleMelody_Export_\(filenameTimestamp())_\(UUID().uuidString)", isDirectory: true)
+        do { try operations.createDirectory(directory) }
+        catch {
+            result.failed = songs.map { ($0, error) }
+            return result
+        }
+        for song in songs {
+            let title = backupPathComponent(song.title, fallback: "Untitled")
+            let destination = directory.appendingPathComponent("\(title)--\(song.id.uuidString).smelody.txt")
+            do {
+                try operations.writeText(exportFullText(song), destination)
+                result.success += 1
+            } catch { result.failed.append((song, error)) }
+        }
+        return result
+    }
+
     static func exportFolder(_ folder: SongFolder, to baseURL: URL) -> BackupResult {
         var result = BackupResult()
         let safeName = folder.name
@@ -372,7 +487,16 @@ enum SongImporter {
     /// 从文本导入歌曲
     /// v1.6: 全部用英文 key 判定（兼容跨语言），节拍加入；段落笔记从歌词行末识别
     static func importFromText(_ text: String, into context: ModelContext) throws -> Song {
-        let lines = text.components(separatedBy: .newlines)
+        if SongTextFormat.recognizes(text) {
+            let content = try SongTextFormat.decode(text)
+            try context.save()
+            let song = content.makeModel(preservingIdentity: false)
+            context.insert(song)
+            do { try context.save() }
+            catch { context.rollback(); throw error }
+            return song
+        }
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").components(separatedBy: "\n")
         guard !lines.isEmpty else {
             throw ImportError.invalidFormat("empty file")
         }
@@ -413,7 +537,7 @@ enum SongImporter {
             let trimmedLine = line.trimmingCharacters(in: .whitespaces)
 
             // 跳过空行（不影响状态）
-            if trimmedLine.isEmpty { continue }
+            if trimmedLine.isEmpty && currentSection != .lyrics && currentSection != .ideas { continue }
 
             // 跳过注释行（v1.6 新增：# 开头的行不进解析）
             if trimmedLine.hasPrefix("#") { continue }
@@ -498,9 +622,9 @@ enum SongImporter {
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
                 if trimmed.hasPrefix("•") {
                     let content = trimmed.dropFirst().trimmingCharacters(in: .whitespaces)
-                    if !content.isEmpty {
-                        ideas.append((type: currentIdeaType, content: content))
-                    }
+                    ideas.append((type: currentIdeaType, content: content))
+                } else if !ideas.isEmpty, !(line.hasPrefix("    (") && trimmed.hasSuffix(")")) {
+                    ideas[ideas.count - 1].content += "\n" + line
                 }
             case .unknown:
                 continue
@@ -574,7 +698,7 @@ enum SongImporter {
 
         // 创建 Ideas
         for (idx, idea) in ideas.enumerated() {
-            let songIdea = SongIdea(order: idx, content: idea.content, ideaType: idea.type)
+            let songIdea = SongIdea(order: idx, content: idea.content.trimmingCharacters(in: .newlines), ideaType: idea.type)
             songIdea.song = song
             song.ideas.append(songIdea)
         }

@@ -6,66 +6,60 @@ import AppKit
 
 @main
 struct SimpleMelodyApp: App {
-    @StateObject private var themeManager = ThemeManager()
+    #if SIMPLEMELODY_MCP_PHASE_A
+    @NSApplicationDelegateAdaptor(MCPStageAAppDelegate.self) private var mcpStageADelegate
+    #endif
+    #if DEBUG
+    @Environment(\.openWindow) private var openWindow
+    #endif
+    @StateObject private var themeManager = ThemeManager.shared
     @ObservedObject private var localization = LocalizationManager.shared
-    @ObservedObject private var appSettings = AppSettings.shared
+    @State private var appSettings = AppSettings.shared
 
-    var sharedModelContainer: ModelContainer = {
-        let schema = Schema([
-            Song.self,
-            SongSection.self,
-            PronunciationAnnotation.self,
-            SongIdea.self,
-            SongFolder.self,
-        ])
+    @StateObject private var storeRecovery = SimpleMelodyApp.makeStoreRecovery()
+
+    private static func makeStoreRecovery() -> StoreRecoveryController {
+        var models: [any PersistentModel.Type] = [Song.self, SongSection.self, PronunciationAnnotation.self, SongIdea.self, SongFolder.self]
+        #if DEBUG
+        if !MCPPhaseBProbe.legacyStore { models.append(MCPWorkReceipt.self) }
+        #else
+        models.append(MCPWorkReceipt.self)
+        #endif
+        let schema = Schema(models)
+        #if SIMPLEMELODY_MCP_PHASE_A
+        let isStageAProbe = MCPStageAAppDelegate.endpoint != nil
+        #else
+        let isStageAProbe = false
+        #endif
+        #if DEBUG
+        let useInMemoryStore = isStageAProbe || (MCPPhaseBProbe.active && !MCPPhaseBProbe.persistent)
+        #else
+        let useInMemoryStore = isStageAProbe
+        #endif
         let config = ModelConfiguration(
             schema: schema,
-            isStoredInMemoryOnly: false,
+            isStoredInMemoryOnly: useInMemoryStore,
             allowsSave: true,
         )
-        do {
-            let container = try ModelContainer(for: schema, configurations: [config])
-            // v1.5: 启动时确保系统回收站存在
-            Self.ensureSystemFolders(in: container)
-            return container
-        } catch {
-            // v1.0 → v1.1 schema 不兼容（language → languagesString），
-            // 删除旧 store 后重新创建。用户数据会丢失，但避免崩溃。
-            print("⚠️ SwiftData store migration failed: \(error)")
-            print("🔄 Removing old store and reinitializing...")
-            Self.removeOldStore()
-            // 再试一次
-            do {
-                let container = try ModelContainer(for: schema, configurations: [config])
+        return StoreRecoveryController(
+            schema: schema,
+            configuration: config,
+            onOpen: { container in
+                // v1.5: 启动时确保系统回收站存在
                 Self.ensureSystemFolders(in: container)
-                return container
-            } catch {
-                // 还是失败则用内存存储（数据只存在于本次会话）
-                print("⚠️ Reinit failed, falling back to memory store: \(error)")
-                let memoryConfig = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
-                do {
-                    return try ModelContainer(for: schema, configurations: [memoryConfig])
-                } catch {
-                    fatalError("SwiftData 容器初始化失败: \(error)")
-                }
+                #if DEBUG
+                if MCPPhaseBProbe.active { MCPPhaseBProbe.seed(container.mainContext) }
+                #endif
+                #if SIMPLEMELODY_MCP_PHASE_A
+                if !isStageAProbe { MCPService.shared.attach(container) }
+                #else
+                MCPService.shared.attach(container)
+                #endif
+                #if DEBUG
+                if MCPPhaseBProbe.active { MCPPhaseBProbe.start() }
+                #endif
             }
-        }
-    }()
-
-    /// 删除旧的 SwiftData store 文件（schema migration 失败时使用）
-    private static func removeOldStore() {
-        let fm = FileManager.default
-        guard let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
-        let storeURL = appSupport.appendingPathComponent("default.store")
-        let filesToRemove = [
-            storeURL,
-            storeURL.appendingPathExtension("shm"),
-            storeURL.appendingPathExtension("wal"),
-        ]
-        for url in filesToRemove {
-            try? fm.removeItem(at: url)
-            print("🗑️ Removed: \(url.lastPathComponent)")
-        }
+        )
     }
 
     /// v1.5: 启动时确保系统回收站存在
@@ -90,35 +84,37 @@ struct SimpleMelodyApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
-            ContentView()
-                .environmentObject(themeManager)
-                .preferredColorScheme(themeManager.preferredColorScheme)
-                .environment(\.locale, Locale(identifier: localization.language.rawValue))
-                .appTypography(CGFloat(appSettings.fontScale))
-                .id(localization.language) // 语言变化时重置整个 view 树
-                .frame(
-                    minWidth: AppFontMetrics.mainMinWidth,
-                    minHeight: AppFontMetrics.mainMinHeight
-                )
-                .background(FillVisibleScreenOnOpen())
-        }
+        #if DEBUG
+        let _ = storePrimaryProbeAction()
+        #endif
+        WindowGroup { libraryWindowContent }
         .defaultSize(
             width: mainLaunchSize.width,
             height: mainLaunchSize.height
         )
-        .modelContainer(sharedModelContainer)
         .windowStyle(.titleBar)
         .windowToolbarStyle(.unified)
         .commands {
             SongCommands()
         }
 
+        #if DEBUG
+        if #available(macOS 15.0, *) {
+            WindowGroup("SimpleMelody · MCP main scene", id: "mcp-library-probe") { libraryWindowContent }
+                .defaultSize(width: mainLaunchSize.width, height: mainLaunchSize.height)
+                .windowStyle(.titleBar)
+                .windowToolbarStyle(.unified)
+                .defaultLaunchBehavior(MCPPhaseBProbe.primaryScene ? .presented : .suppressed)
+                .commandsRemoved()
+        }
+        #endif
+
         // v1.4: 更新日志独立 Window scene（自带标题栏 + cmd+W 关闭）
         Window("更新日志", id: "changelog") {
             ChangelogWindow()
                 .environment(\.locale, Locale(identifier: localization.language.rawValue))
                 .appTypography(CGFloat(appSettings.fontScale))
+                .harnessWorkMask()
                 .id(localization.language)
         }
         .defaultSize(width: 640, height: 560)
@@ -129,6 +125,7 @@ struct SimpleMelodyApp: App {
             UsageGuideWindow()
                 .environment(\.locale, Locale(identifier: localization.language.rawValue))
                 .appTypography(CGFloat(appSettings.fontScale))
+                .harnessWorkMask()
                 .id(localization.language)
         }
         .defaultSize(width: 640, height: 560)
@@ -139,14 +136,113 @@ struct SimpleMelodyApp: App {
             SkillExportWindow()
                 .environment(\.locale, Locale(identifier: localization.language.rawValue))
                 .appTypography(CGFloat(appSettings.fontScale))
+                .harnessWorkMask()
                 .id(localization.language)
         }
         .defaultSize(width: 800, height: 780)
         .windowResizability(.contentSize)
     }
 
+    #if DEBUG
+    private func storePrimaryProbeAction() {
+        if MCPPhaseBProbe.primaryScene {
+            MCPPhaseBProbe.openPrimaryScene = { openWindow(id: "mcp-library-probe") }
+        }
+    }
+    #endif
+
+    private var libraryWindowContent: some View {
+        mainContent
+            .id(storeRecovery.viewRevision)
+            .onReceive(NotificationCenter.default.publisher(for: .libraryWillRestore)) { _ in
+                MCPService.shared.invalidateLibrarySessions()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                MCPService.shared.shutdown()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .libraryRestored)) { note in
+                guard let token = note.object as? UUID else { return }
+                MCPWork.shared.replacedLibrary()
+                storeRecovery.reloadAfterRestore(token: token)
+            }
+            .environmentObject(themeManager)
+            .preferredColorScheme(themeManager.preferredColorScheme)
+            .environment(\.locale, Locale(identifier: localization.language.rawValue))
+            .appTypography(CGFloat(appSettings.fontScale))
+            .harnessWorkMask()
+            .id(localization.language) // 语言变化时重置整个 view 树
+            .frame(
+                minWidth: AppFontMetrics.mainMinWidth,
+                minHeight: AppFontMetrics.mainMinHeight
+            )
+            .background(FillVisibleScreenOnOpen())
+    }
+
     private var mainLaunchSize: CGSize {
         MainWindowLaunch.frame(fitting: NSScreen.main?.visibleFrame ?? .zero).size
+    }
+
+    @ViewBuilder
+    private var mainContent: some View {
+        switch storeRecovery.state {
+        case .opening:
+            ProgressView(L("正在打开作品库"))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .ready(let container):
+            ContentView()
+                .modelContainer(container)
+        case .failed(let failure):
+            StoreRecoveryView(
+                failure: failure,
+                storeURL: storeRecovery.storeURL,
+                retry: storeRecovery.retry
+            )
+        }
+    }
+}
+
+/// 打开失败时不创建编辑器，避免把无法保存的临时会话呈现为正常作品库。
+private struct StoreRecoveryView: View {
+    let failure: StoreOpenFailure
+    let storeURL: URL
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Label(L("作品库无法打开"), systemImage: "externaldrive.badge.exclamationmark")
+                .appFont(24, weight: .semibold)
+
+            Text(L("应用尚未进入编辑模式，不会自动删除或重建曲库。请重试；如持续失败，可打开数据目录保留文件副本。"))
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L("数据目录"))
+                    .appFont(12, weight: .semibold)
+                Text(storeURL.deletingLastPathComponent().path)
+                    .font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Text(failure.description)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 12) {
+                Button(L("重试打开作品库"), action: retry)
+                    .buttonStyle(.borderedProminent)
+                Button(L("打开数据目录")) {
+                    NSWorkspace.shared.open(storeURL.deletingLastPathComponent())
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+        .padding(32)
+        .frame(maxWidth: 680)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(NSColor.windowBackgroundColor))
     }
 }
 
@@ -179,31 +275,43 @@ private struct FillVisibleScreenOnOpen: NSViewRepresentable {
 
 struct SongCommands: Commands {
     @FocusedValue(\.selectedSongID) var selectedSongID
+    @ObservedObject private var work = MCPWork.shared
 
     var body: some Commands {
         // v1.7.5 Gamma: 用 replacing 替换默认 .newItem 组，让 ⌘N 真正接管新建歌曲
         // （之前用 after，新 button 排在系统默认"新建窗口"之后，⌘N 仍触发系统行为）
         CommandGroup(replacing: .newItem) {
             Button(L("新建歌曲")) {
+                guard !work.isLocked else { return }
                 NotificationCenter.default.post(name: .newSongRequested, object: nil)
             }
             .keyboardShortcut("n", modifiers: [.command])
+            .disabled(work.progress != nil)
 
             Button(L("新建段落")) {
+                guard !work.isLocked else { return }
                 NotificationCenter.default.post(name: .newSectionRequested, object: nil)
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
+            .disabled(work.progress != nil)
         }
         CommandGroup(after: .pasteboard) {
             Divider()
             // v1.7.5 Gamma: ⌘D 触发删除多选歌曲
             Button(L("移到回收站")) {
+                guard !work.isLocked else { return }
                 NotificationCenter.default.post(name: .deleteSelectedSongsRequested, object: nil)
             }
             .keyboardShortcut("d", modifiers: [.command])
+            .disabled(work.progress != nil)
+        }
+        CommandGroup(after: .undoRedo) {
+            Button(L("回滚 Harness 工作轮"), action: work.offerMenuUndo)
+                .disabled(work.progress != nil)
         }
         CommandGroup(replacing: .help) {
             Button(L("Simple Melody 帮助")) {
+                guard !work.isLocked else { return }
                 NotificationCenter.default.post(name: .showHelpRequested, object: nil)
             }
         }

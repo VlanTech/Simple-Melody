@@ -83,6 +83,18 @@ final class Song {
         languages.first ?? "ja"
     }
 
+    static func isBeforeInManualOrder(_ lhs: Song, _ rhs: Song) -> Bool {
+        (lhs.sortOrder, lhs.id) < (rhs.sortOrder, rhs.id)
+    }
+
+    /// Snapshot the SwiftData keys once per pass. UUID byte order matches its fixed-width hex string.
+    static func inManualOrder(_ songs: [Song]) -> [Song] {
+        guard songs.count > 1 else { return songs }
+        var rows = songs.map { (key: ($0.sortOrder, $0.id), song: $0) }
+        rows.sort { $0.key < $1.key }
+        return rows.map(\.song)
+    }
+
     var orderedSections: [SongSection] {
         sections.sorted { $0.order < $1.order }
     }
@@ -100,7 +112,7 @@ final class Song {
 
     /// 字数统计（仅歌词正文，不含标签）
     var totalCharacters: Int {
-        orderedSections.reduce(0) { $0 + $1.body.count }
+        sections.reduce(0) { $0 + $1.body.count }
     }
 }
 

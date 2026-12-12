@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Resize downloaded icons into macOS .iconset standard sizes."""
-import os
 from pathlib import Path
 from PIL import Image
 
-ICONS_DIR = Path("/Users/vlan_channel/.minimax-agent-cn/projects/SimpleMelody/SimpleMelody/Resources/Assets.xcassets")
+ICONS_DIR = Path(__file__).resolve().parents[1] / "SimpleMelody/Resources/Assets.xcassets"
 SOURCE = ICONS_DIR / "AppIcon.appiconset" / "source_1024.png"
 
 # macOS .iconset standard sizes (base size, @2x for retina)

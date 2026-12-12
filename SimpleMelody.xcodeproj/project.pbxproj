@@ -7,13 +7,23 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		3402BB000000000000000005 /* MCPStageAStatus.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B2792E0054664AD2B94FE165; };
+		3402BB000000000000000004 /* MCPProtocol.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = 3401AA000000000000000001; };
+		3402BB000000000000000003 /* MCPIDEConfiguration.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = 3401AA00000000000000000F; };
+		3402BB000000000000000002 /* MCPManagement.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = 3401AA00000000000000000E; };
+		3402BB000000000000000001 /* MCPAccess.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = 3401AA000000000000000002; };
+		3402BB000000000000000000 /* MCPIDEBackendTests.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = 3402AA000000000000000001; };
+		3401BB00000000000000000F /* MCPIDEConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3401AA00000000000000000F; };
+		3401BB00000000000000000E /* MCPManagement.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3401AA00000000000000000E; };
 		A001000000000000000000A1 /* SimpleMelodyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000A1 /* SimpleMelodyApp.swift */; };
+		A8E9D79620264BEC824CE916 /* MCPStageAStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2792E0054664AD2B94FE165 /* MCPStageAStatus.swift */; };
 		A001000000000000000000A2 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000A2 /* ContentView.swift */; };
 		A001000000000000000000A3 /* Song.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000A3 /* Song.swift */; };
 		A001000000000000000000A4 /* SectionType.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000A4 /* SectionType.swift */; };
 		A001000000000000000000A5 /* ThemeManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000A5 /* ThemeManager.swift */; };
 		A001000000000000000000A7 /* SongSidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000A7 /* SongSidebarView.swift */; };
 		A001000000000000000000A8 /* SongEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000A8 /* SongEditorView.swift */; };
+		A41C0D3A9F8149C29D2F45C2 /* MetronomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B41C0D3A9F8149C29D2F45C2 /* MetronomeView.swift */; };
 		A001000000000000000000A9 /* SectionEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000A9 /* SectionEditorView.swift */; };
 		A001000000000000000000AA /* PronunciationEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000AA /* PronunciationEditorView.swift */; };
 		A001000000000000000000AC /* IdeaPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000AC /* IdeaPanelView.swift */; };
@@ -28,6 +38,8 @@
 		A001000000000000000000B5 /* ChangelogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000C8 /* ChangelogView.swift */; };
 		A001000000000000000000B6 /* DeleteConfirmator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000C9 /* DeleteConfirmator.swift */; };
 		A001000000000000000000D7 /* SystemSwitchToggle.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000D7 /* SystemSwitchToggle.swift */; };
+		C69D63D31177499B9E6B00F1 /* SystemSwitchToggle.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000D7; };
+		C69D63D31177499B9E6B00F2 /* Metronome.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000E6; };
 		A001000000000000000000D9 /* LyricsPreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000D9 /* LyricsPreviewView.swift */; };
 		A001000000000000000000E1 /* TrashSound.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000E1 /* TrashSound.swift */; };
 		A001000000000000000000E6 /* Metronome.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000E6 /* Metronome.swift */; };
@@ -47,18 +59,97 @@
 		A001000000000000000000F0 /* LyricsRubyMath.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000F0 /* LyricsRubyMath.swift */; };
 		A001000000000000000000F1 /* SongEditUndo.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000F1 /* SongEditUndo.swift */; };
 		A001000000000000000000F2 /* SongEditUndoBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000F2 /* SongEditUndoBridge.swift */; };
+		A001000000000000000000F3 /* StoreRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000F3 /* StoreRecovery.swift */; };
+		A001000000000000000000F4 /* ImagineModelWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000F4 /* ImagineModelWriter.swift */; };
+		A165BA664EAAE1CDA4F45D1E /* SongContentSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = B165BA664EAAE1CDA4F45D1E /* SongContentSnapshot.swift */; };
+		D5C9B7DC1407A8F713B0971A /* SectionDragMath.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000E9; };
+		BDAF28EC8A9030D36636F902 /* ChangelogFold.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000EC; };
+		B9D5975736FD435F450EA651 /* AppReleaseMath.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000EB; };
+		712CB6B3403B9C5CEFE6FD82 /* LyricsRubyMath.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000F0; };
+		8A0A5E9444DA032337CA494E /* SectionLyricCodec.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000EA; };
+		9AAB4DF677EF1E0313634B40 /* ImagineWorkflow.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000EF; };
+		5E066AAF12EAD52992E830E1 /* SongUICopy.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000ED; };
+		722011E3338B710774DC9487 /* SongEditUndo.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000F1; };
+		62DEB1DB168F18556D4FA35A /* StringLocalized.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000C3; };
+		EC80D68548A065CD7C14FFCB /* LocalizationManager.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000C2; };
+		518CF8F5F375BA2B0BE6EDAC /* ThemeManager.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000A5; };
+		01FDDDBD438468BCB6473CB5 /* ChangelogView.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000C8; };
+		DCA3848889AF7D3241D32E0A /* UsageGuideView.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000E2; };
+		CBA413D1040FB91424EED78F /* StoreRecovery.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000F3; };
+		41E4BA42E99631FF3BB3FB62 /* Song.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000A3; };
+		E9434CADA0FD814EC5494881 /* SongFolder.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000D5; };
+		67331A04980258737D68D22B /* SectionType.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000A4; };
+		1E4160DFED8F08A6256A3AD7 /* SongLanguage.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000C4; };
+		D5F03661B2E7A3989D0E5BA2 /* BeatPreset.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000D6; };
+		599DA3CB952A7804F87E26C7 /* SongContentSnapshot.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B165BA664EAAE1CDA4F45D1E; };
+		2E01CAEE301C1F1FA80FB2AE /* ImagineModelWriter.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000F4; };
+		CCB7485CB573C9634EC0B506 /* SongEditUndoBridge.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000F2; };
+		3DA780B18022E300FCFCCFDF /* AppSettings.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000C7; };
+		80FFE4EF39EFBD031AB7D4EC /* DeleteConfirmator.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000C9; };
+		3365A934BC5F307F3BCF491B /* PronunciationEditorView.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000AA; };
+		894C10ED54A0EE211E23144D /* SongExporter.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000C6; };
+		A32B76FDFF5BC88CABB42EA5 /* SectionDragMathTests.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = FFC21F521C1A327233552DEF; };
+		59B8BC6828ECBDFF0926D0BE /* StoreRecoveryTests.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = 5520AA91F001E4129D144E9E; };
+		DADD8C22D3AE1CECE43D13F6 /* ImagineWriteSafetyTests.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = 03D866F6B588C0BFDCF5DFD9; };
+		2887AE5382F612CA128F95FC /* BackupSafetyTests.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = 190B5D1E4EF4488DD512B8F6; };
+		1A4BADFFFC68960C2909CA16 /* EditorLayoutTests.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = FD01438E9A25880F8098C1F3; };
+		886DE3CD1B765ABED1964573 /* LegacySafetySuites.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = A9EDF4DFE5D8DBE4DBB9B39E; };
+		AC0AE2498B4EC9726C2F2061 /* ContentServiceTests.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = CFB9A235CC183FCD1D4826F1; };
+		5D2531BA4DE23C98ADE03715 /* CredentialStoreTests.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = 4460DB387EFED87DBF75C102; };
+		768CF94DEBD51A95B72E4D45 /* SongTextFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3C824B6DC3251E9644F9206; };
+		59D2F1CEC6A9F5A0735B202E /* SongTextFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3C824B6DC3251E9644F9206; };
+		603439C86BA536B82254B9DE /* TextFormatTests.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = 9706D51134B321EDB178397F; };
+		9BA8C0A21D90CB660DF881E5 /* LibraryArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0821D811F4747A6A24E89DC; };
+		A15A18C063D01C6737A60980 /* LibraryArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0821D811F4747A6A24E89DC; };
+		77C421B25AF2CA4CF98012E6 /* LibraryArchiveTests.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = 436B9D8CDD8D45EC877D1DF7; };
+		4971F5F23A0D7805D6435E27 /* ReleaseContractTests.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = B8AACFC74F3FAA0CCB5AA45C; };
+		3401BB000000000000000001 /* MCPProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3401AA000000000000000001; };
+		3401BB000000000000000002 /* MCPAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3401AA000000000000000002; };
+		3401BB000000000000000003 /* MCPReadLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3401AA000000000000000003; };
+		3401BB000000000000000007 /* MCPWork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3401AA000000000000000007; };
+		3401BB000000000000000008 /* MCPWorkLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3401AA000000000000000008; };
+		3401BB000000000000000004 /* MCPService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3401AA000000000000000004; };
+		3401BB000000000000000005 /* MCPSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3401AA000000000000000005; };
+		3401BB000000000000000009 /* HarnessWorkflow.md in Resources */ = {isa = PBXBuildFile; fileRef = 3401AA000000000000000009; };
+		3401BB000000000000000010 /* MCP_CONNECT.md in Resources */ = {isa = PBXBuildFile; fileRef = 3401AA000000000000000010; };
+		3401CC00000000000000000A /* MCPProtocol.swift in Bridge Sources */ = {isa = PBXBuildFile; fileRef = 3401AA000000000000000001; };
+		3401CC00000000000000000B /* MCPStageAStatus.swift in Bridge Sources */ = {isa = PBXBuildFile; fileRef = B2792E0054664AD2B94FE165; };
+		3401CC00000000000000000C /* simplemelody-mcp in Embed MCP Bridge */ = {isa = PBXBuildFile; fileRef = 3401CC000000000000000001; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		3403BB000000000000000002 /* MCPPlatformIconProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3402AA000000000000000002; };
+		3402CC000000000000000004 /* MCPSettingsView.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = 3401AA000000000000000005; };
+		3402CC000000000000000006 /* MCPPlatformIconProvider.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = 3402AA000000000000000002; };
+		3402CC000000000000000009 /* MCPManagementUITests.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = 3402AA000000000000000005; };
+		3404BB000000000000000001 /* MCPListener.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3404AA000000000000000001; };
+		3404BB000000000000000002 /* MCPListener.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = 3404AA000000000000000001; };
 /* End PBXBuildFile section */
 		A001000000000000000000D5 /* SongFolder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000D5 /* SongFolder.swift */; };
 		A001000000000000000000D6 /* BeatPreset.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000000000000000000D6 /* BeatPreset.swift */; };
 
+/* Begin PBXContainerItemProxy section */
+		3401CC000000000000000006 = {isa = PBXContainerItemProxy; containerPortal = H001000000000000000000A1; proxyType = 1; remoteGlobalIDString = 3401CC000000000000000002; remoteInfo = "simplemelody-mcp"; };
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		3401CC000000000000000004 /* Embed MCP Bridge */ = {
+			isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = Contents/Helpers;
+			dstSubfolderSpec = 1; files = (3401CC00000000000000000C); name = "Embed MCP Bridge";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		3402AA000000000000000001 /* MCPIDEBackendTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPIDEBackendTests.swift; sourceTree = "<group>"; };
+		3401AA00000000000000000F /* MCPIDEConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPIDEConfiguration.swift; sourceTree = "<group>"; };
+		3401AA00000000000000000E /* MCPManagement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPManagement.swift; sourceTree = "<group>"; };
 		B001000000000000000000A1 /* SimpleMelodyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SimpleMelodyApp.swift; sourceTree = "<group>"; };
+		B2792E0054664AD2B94FE165 /* MCPStageAStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPStageAStatus.swift; sourceTree = "<group>"; };
 		B001000000000000000000A2 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		B001000000000000000000A3 /* Song.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Song.swift; sourceTree = "<group>"; };
 		B001000000000000000000A4 /* SectionType.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SectionType.swift; sourceTree = "<group>"; };
 		B001000000000000000000A5 /* ThemeManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeManager.swift; sourceTree = "<group>"; };
 		B001000000000000000000A7 /* SongSidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongSidebarView.swift; sourceTree = "<group>"; };
 		B001000000000000000000A8 /* SongEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongEditorView.swift; sourceTree = "<group>"; };
+		B41C0D3A9F8149C29D2F45C2 /* MetronomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetronomeView.swift; sourceTree = "<group>"; };
 		B001000000000000000000A9 /* SectionEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SectionEditorView.swift; sourceTree = "<group>"; };
 		B001000000000000000000AA /* PronunciationEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PronunciationEditorView.swift; sourceTree = "<group>"; };
 		B001000000000000000000AC /* IdeaPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IdeaPanelView.swift; sourceTree = "<group>"; };
@@ -95,6 +186,36 @@
 		B001000000000000000000F0 /* LyricsRubyMath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsRubyMath.swift; sourceTree = "<group>"; };
 		B001000000000000000000F1 /* SongEditUndo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongEditUndo.swift; sourceTree = "<group>"; };
 		B001000000000000000000F2 /* SongEditUndoBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongEditUndoBridge.swift; sourceTree = "<group>"; };
+		B001000000000000000000F3 /* StoreRecovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreRecovery.swift; sourceTree = "<group>"; };
+		B001000000000000000000F4 /* ImagineModelWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImagineModelWriter.swift; sourceTree = "<group>"; };
+		B165BA664EAAE1CDA4F45D1E /* SongContentSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongContentSnapshot.swift; sourceTree = "<group>"; };
+		FFC21F521C1A327233552DEF /* SectionDragMathTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SectionDragMathTests.swift; sourceTree = "<group>"; };
+		5520AA91F001E4129D144E9E /* StoreRecoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreRecoveryTests.swift; sourceTree = "<group>"; };
+		03D866F6B588C0BFDCF5DFD9 /* ImagineWriteSafetyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImagineWriteSafetyTests.swift; sourceTree = "<group>"; };
+		190B5D1E4EF4488DD512B8F6 /* BackupSafetyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupSafetyTests.swift; sourceTree = "<group>"; };
+		FD01438E9A25880F8098C1F3 /* EditorLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorLayoutTests.swift; sourceTree = "<group>"; };
+		A9EDF4DFE5D8DBE4DBB9B39E /* LegacySafetySuites.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegacySafetySuites.swift; sourceTree = "<group>"; };
+		CFB9A235CC183FCD1D4826F1 /* ContentServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentServiceTests.swift; sourceTree = "<group>"; };
+		B3B667C1D9BF4C2CB541F685 /* SimpleMelodyTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SimpleMelodyTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		4460DB387EFED87DBF75C102 /* CredentialStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialStoreTests.swift; sourceTree = "<group>"; };
+		C3C824B6DC3251E9644F9206 /* SongTextFormat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongTextFormat.swift; sourceTree = "<group>"; };
+		9706D51134B321EDB178397F /* TextFormatTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextFormatTests.swift; sourceTree = "<group>"; };
+		A0821D811F4747A6A24E89DC /* LibraryArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryArchive.swift; sourceTree = "<group>"; };
+		436B9D8CDD8D45EC877D1DF7 /* LibraryArchiveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryArchiveTests.swift; sourceTree = "<group>"; };
+		B8AACFC74F3FAA0CCB5AA45C /* ReleaseContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReleaseContractTests.swift; sourceTree = "<group>"; };
+		3401AA000000000000000001 /* MCPProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPProtocol.swift; sourceTree = "<group>"; };
+		3401AA000000000000000002 /* MCPAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPAccess.swift; sourceTree = "<group>"; };
+		3401AA000000000000000003 /* MCPReadLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPReadLibrary.swift; sourceTree = "<group>"; };
+		3401AA000000000000000007 /* MCPWork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPWork.swift; sourceTree = "<group>"; };
+		3401AA000000000000000008 /* MCPWorkLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPWorkLibrary.swift; sourceTree = "<group>"; };
+		3401AA000000000000000004 /* MCPService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPService.swift; sourceTree = "<group>"; };
+		3401AA000000000000000005 /* MCPSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPSettingsView.swift; sourceTree = "<group>"; };
+		3401AA000000000000000009 /* HarnessWorkflow.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = HarnessWorkflow.md; sourceTree = "<group>"; };
+		3401AA000000000000000010 /* MCP_CONNECT.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = MCP_CONNECT.md; sourceTree = "<group>"; };
+		3401CC000000000000000001 /* simplemelody-mcp */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; path = "simplemelody-mcp"; sourceTree = BUILT_PRODUCTS_DIR; };
+		3402AA000000000000000002 /* MCPPlatformIconProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPPlatformIconProvider.swift; sourceTree = "<group>"; };
+		3402AA000000000000000005 /* MCPManagementUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPManagementUITests.swift; sourceTree = "<group>"; };
+		3404AA000000000000000001 /* MCPListener.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPListener.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 		B001000000000000000000D5 /* SongFolder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongFolder.swift; sourceTree = "<group>"; };
 		B001000000000000000000D6 /* BeatPreset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BeatPreset.swift; sourceTree = "<group>"; };
@@ -107,6 +228,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		45AB34142B1F17B97B900D0E /* Test Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -115,6 +237,7 @@
 			children = (
 				D001000000000000000000A2 /* SimpleMelody */,
 				D001000000000000000000A3 /* Products */,
+				482701D21A2FF5D2A2E32E65 /* SimpleMelodyTests */,
 			);
 			sourceTree = "<group>";
 		};
@@ -140,6 +263,8 @@
 			isa = PBXGroup;
 			children = (
 				B001000000000000000000B1 /* SimpleMelody.app */,
+				3401CC000000000000000001 /* simplemelody-mcp */,
+				B3B667C1D9BF4C2CB541F685 /* SimpleMelodyTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -179,6 +304,21 @@
 				B001000000000000000000F0 /* LyricsRubyMath.swift */,
 				B001000000000000000000F1 /* SongEditUndo.swift */,
 				B001000000000000000000F2 /* SongEditUndoBridge.swift */,
+				B001000000000000000000F3 /* StoreRecovery.swift */,
+				B2792E0054664AD2B94FE165 /* MCPStageAStatus.swift */,
+				3401AA00000000000000000E /* MCPManagement.swift */,
+				3401AA00000000000000000F /* MCPIDEConfiguration.swift */,
+				3404AA000000000000000001 /* MCPListener.swift */,
+				3401AA000000000000000004 /* MCPService.swift */,
+				3401AA000000000000000003 /* MCPReadLibrary.swift */,
+				3401AA000000000000000007 /* MCPWork.swift */,
+				3401AA000000000000000008 /* MCPWorkLibrary.swift */,
+				3401AA000000000000000002 /* MCPAccess.swift */,
+				3401AA000000000000000001 /* MCPProtocol.swift */,
+				B001000000000000000000F4 /* ImagineModelWriter.swift */,
+				B165BA664EAAE1CDA4F45D1E /* SongContentSnapshot.swift */,
+				A0821D811F4747A6A24E89DC /* LibraryArchive.swift */,
+				C3C824B6DC3251E9644F9206 /* SongTextFormat.swift */,
 			);
 			path = Engine;
 			sourceTree = "<group>";
@@ -210,6 +350,7 @@
 			isa = PBXGroup;
 			children = (
 				B001000000000000000000A8 /* SongEditorView.swift */,
+				B41C0D3A9F8149C29D2F45C2 /* MetronomeView.swift */,
 				B001000000000000000000A9 /* SectionEditorView.swift */,
 			);
 			path = Editor;
@@ -252,6 +393,8 @@
 			isa = PBXGroup;
 			children = (
 				B001000000000000000000C5 /* SettingsView.swift */,
+				3401AA000000000000000005 /* MCPSettingsView.swift */,
+				3402AA000000000000000002 /* MCPPlatformIconProvider.swift */,
 				B001000000000000000000D7 /* SystemSwitchToggle.swift */,
 			);
 			path = Settings;
@@ -264,6 +407,8 @@
 				B001000000000000000000E5 /* smelody-music-create.SKILL */,
 				B001000000000000000000E7 /* tick.wav */,
 				B001000000000000000000E8 /* tock.wav */,
+				3401AA000000000000000009 /* HarnessWorkflow.md */,
+				3401AA000000000000000010 /* MCP_CONNECT.md */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -281,6 +426,26 @@
 			path = Settings;
 			sourceTree = "<group>";
 		};
+		482701D21A2FF5D2A2E32E65 /* SimpleMelodyTests */ = {
+			isa = PBXGroup;
+			children = (
+				FFC21F521C1A327233552DEF /* SectionDragMathTests.swift */,
+				5520AA91F001E4129D144E9E /* StoreRecoveryTests.swift */,
+				03D866F6B588C0BFDCF5DFD9 /* ImagineWriteSafetyTests.swift */,
+				190B5D1E4EF4488DD512B8F6 /* BackupSafetyTests.swift */,
+				FD01438E9A25880F8098C1F3 /* EditorLayoutTests.swift */,
+				A9EDF4DFE5D8DBE4DBB9B39E /* LegacySafetySuites.swift */,
+				CFB9A235CC183FCD1D4826F1 /* ContentServiceTests.swift */,
+				3402AA000000000000000001 /* MCPIDEBackendTests.swift */,
+				B8AACFC74F3FAA0CCB5AA45C /* ReleaseContractTests.swift */,
+				436B9D8CDD8D45EC877D1DF7 /* LibraryArchiveTests.swift */,
+				9706D51134B321EDB178397F /* TextFormatTests.swift */,
+				4460DB387EFED87DBF75C102 /* CredentialStoreTests.swift */,
+				3402AA000000000000000005 /* MCPManagementUITests.swift */,
+			);
+			path = SimpleMelodyTests;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -291,15 +456,21 @@
 				G001000000000000000000A1 /* Sources */,
 				C001000000000000000000A1 /* Frameworks */,
 				G001000000000000000000A2 /* Resources */,
+				3401CC000000000000000004 /* Embed MCP Bridge */,
 			);
 			buildRules = (
 			);
-			dependencies = (
-			);
+			dependencies = (3401CC000000000000000005);
 			name = SimpleMelody;
 			productName = SimpleMelody;
 			productReference = B001000000000000000000B1 /* SimpleMelody.app */;
 			productType = "com.apple.product-type.application";
+		};
+		A69F0751518801AE260C4B44 /* SimpleMelodyTests */ = {isa = PBXNativeTarget; buildConfigurationList = B892A70AC240D416DE24234A; buildPhases = (61F22B54E38A1BAC1B939096, 45AB34142B1F17B97B900D0E); buildRules = (); dependencies = (); name = SimpleMelodyTests; productName = SimpleMelodyTests; productReference = B3B667C1D9BF4C2CB541F685; productType = "com.apple.product-type.bundle.unit-test"; };
+		3401CC000000000000000002 /* simplemelody-mcp */ = {
+			isa = PBXNativeTarget; buildConfigurationList = 3401CC000000000000000007; buildPhases = (3401CC000000000000000003);
+			buildRules = (); dependencies = (); name = "simplemelody-mcp"; productName = "simplemelody-mcp";
+			productReference = 3401CC000000000000000001; productType = "com.apple.product-type.tool";
 		};
 /* End PBXNativeTarget section */
 
@@ -332,6 +503,8 @@
 			projectRoot = "";
 			targets = (
 				E001000000000000000000A1 /* SimpleMelody */,
+				3401CC000000000000000002 /* simplemelody-mcp */,
+				A69F0751518801AE260C4B44 /* SimpleMelodyTests */,
 			);
 		};
 /* End PBXProject section */
@@ -346,6 +519,8 @@
 				A001000000000000000000E5 /* smelody-music-create.SKILL in Resources */,
 				A001000000000000000000E7 /* tick.wav in Resources */,
 				A001000000000000000000E8 /* tock.wav in Resources */,
+				3401BB000000000000000009 /* HarnessWorkflow.md in Resources */,
+				3401BB000000000000000010 /* MCP_CONNECT.md in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -357,6 +532,18 @@
 			buildActionMask = 2147483647;
 			files = (
 				A001000000000000000000A1 /* SimpleMelodyApp.swift in Sources */,
+				A8E9D79620264BEC824CE916 /* MCPStageAStatus.swift in Sources */,
+				3401BB000000000000000005 /* MCPSettingsView.swift in Sources */,
+				3403BB000000000000000002 /* MCPPlatformIconProvider.swift in Sources */,
+				3401BB00000000000000000E /* MCPManagement.swift in Sources */,
+				3401BB00000000000000000F /* MCPIDEConfiguration.swift in Sources */,
+				3404BB000000000000000001 /* MCPListener.swift in Sources */,
+				3401BB000000000000000004 /* MCPService.swift in Sources */,
+				3401BB000000000000000003 /* MCPReadLibrary.swift in Sources */,
+				3401BB000000000000000007 /* MCPWork.swift in Sources */,
+				3401BB000000000000000008 /* MCPWorkLibrary.swift in Sources */,
+				3401BB000000000000000002 /* MCPAccess.swift in Sources */,
+				3401BB000000000000000001 /* MCPProtocol.swift in Sources */,
 				A001000000000000000000A2 /* ContentView.swift in Sources */,
 				A001000000000000000000A3 /* Song.swift in Sources */,
 				A001000000000000000000D5 /* SongFolder.swift in Sources */,
@@ -365,6 +552,7 @@
 				A001000000000000000000A5 /* ThemeManager.swift in Sources */,
 				A001000000000000000000A7 /* SongSidebarView.swift in Sources */,
 				A001000000000000000000A8 /* SongEditorView.swift in Sources */,
+				A41C0D3A9F8149C29D2F45C2 /* MetronomeView.swift in Sources */,
 				A001000000000000000000A9 /* SectionEditorView.swift in Sources */,
 				A001000000000000000000AA /* PronunciationEditorView.swift in Sources */,
 				A001000000000000000000AC /* IdeaPanelView.swift in Sources */,
@@ -393,10 +581,81 @@
 				A001000000000000000000F0 /* LyricsRubyMath.swift in Sources */,
 				A001000000000000000000F1 /* SongEditUndo.swift in Sources */,
 				A001000000000000000000F2 /* SongEditUndoBridge.swift in Sources */,
+				A001000000000000000000F3 /* StoreRecovery.swift in Sources */,
+				A001000000000000000000F4 /* ImagineModelWriter.swift in Sources */,
+				A165BA664EAAE1CDA4F45D1E /* SongContentSnapshot.swift in Sources */,
+				9BA8C0A21D90CB660DF881E5 /* LibraryArchive.swift in Sources */,
+				768CF94DEBD51A95B72E4D45 /* SongTextFormat.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		61F22B54E38A1BAC1B939096 /* Test Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D5C9B7DC1407A8F713B0971A /* SectionDragMath.swift in Test Sources */,
+				BDAF28EC8A9030D36636F902 /* ChangelogFold.swift in Test Sources */,
+				B9D5975736FD435F450EA651 /* AppReleaseMath.swift in Test Sources */,
+				712CB6B3403B9C5CEFE6FD82 /* LyricsRubyMath.swift in Test Sources */,
+				8A0A5E9444DA032337CA494E /* SectionLyricCodec.swift in Test Sources */,
+				9AAB4DF677EF1E0313634B40 /* ImagineWorkflow.swift in Test Sources */,
+				5E066AAF12EAD52992E830E1 /* SongUICopy.swift in Test Sources */,
+				722011E3338B710774DC9487 /* SongEditUndo.swift in Test Sources */,
+				62DEB1DB168F18556D4FA35A /* StringLocalized.swift in Test Sources */,
+				EC80D68548A065CD7C14FFCB /* LocalizationManager.swift in Test Sources */,
+				518CF8F5F375BA2B0BE6EDAC /* ThemeManager.swift in Test Sources */,
+				01FDDDBD438468BCB6473CB5 /* ChangelogView.swift in Test Sources */,
+				DCA3848889AF7D3241D32E0A /* UsageGuideView.swift in Test Sources */,
+				CBA413D1040FB91424EED78F /* StoreRecovery.swift in Test Sources */,
+				41E4BA42E99631FF3BB3FB62 /* Song.swift in Test Sources */,
+				E9434CADA0FD814EC5494881 /* SongFolder.swift in Test Sources */,
+				67331A04980258737D68D22B /* SectionType.swift in Test Sources */,
+				1E4160DFED8F08A6256A3AD7 /* SongLanguage.swift in Test Sources */,
+				D5F03661B2E7A3989D0E5BA2 /* BeatPreset.swift in Test Sources */,
+				599DA3CB952A7804F87E26C7 /* SongContentSnapshot.swift in Test Sources */,
+				A15A18C063D01C6737A60980 /* LibraryArchive.swift in Test Sources */,
+				59D2F1CEC6A9F5A0735B202E /* SongTextFormat.swift in Test Sources */,
+				2E01CAEE301C1F1FA80FB2AE /* ImagineModelWriter.swift in Test Sources */,
+				CCB7485CB573C9634EC0B506 /* SongEditUndoBridge.swift in Test Sources */,
+				3DA780B18022E300FCFCCFDF /* AppSettings.swift in Test Sources */,
+				C69D63D31177499B9E6B00F1 /* SystemSwitchToggle.swift in Test Sources */,
+				C69D63D31177499B9E6B00F2 /* Metronome.swift in Test Sources */,
+				80FFE4EF39EFBD031AB7D4EC /* DeleteConfirmator.swift in Test Sources */,
+				3365A934BC5F307F3BCF491B /* PronunciationEditorView.swift in Test Sources */,
+				894C10ED54A0EE211E23144D /* SongExporter.swift in Test Sources */,
+				A32B76FDFF5BC88CABB42EA5 /* SectionDragMathTests.swift in Test Sources */,
+				59B8BC6828ECBDFF0926D0BE /* StoreRecoveryTests.swift in Test Sources */,
+				DADD8C22D3AE1CECE43D13F6 /* ImagineWriteSafetyTests.swift in Test Sources */,
+				2887AE5382F612CA128F95FC /* BackupSafetyTests.swift in Test Sources */,
+				1A4BADFFFC68960C2909CA16 /* EditorLayoutTests.swift in Test Sources */,
+				886DE3CD1B765ABED1964573 /* LegacySafetySuites.swift in Test Sources */,
+				AC0AE2498B4EC9726C2F2061 /* ContentServiceTests.swift in Test Sources */,
+				3404BB000000000000000002 /* MCPListener.swift in Test Sources */,
+				3402BB000000000000000000 /* MCPIDEBackendTests.swift in Test Sources */,
+				3402BB000000000000000001 /* MCPAccess.swift in Test Sources */,
+				3402BB000000000000000002 /* MCPManagement.swift in Test Sources */,
+				3402BB000000000000000003 /* MCPIDEConfiguration.swift in Test Sources */,
+				3402BB000000000000000004 /* MCPProtocol.swift in Test Sources */,
+				3402BB000000000000000005 /* MCPStageAStatus.swift in Test Sources */,
+				4971F5F23A0D7805D6435E27 /* ReleaseContractTests.swift in Test Sources */,
+				77C421B25AF2CA4CF98012E6 /* LibraryArchiveTests.swift in Test Sources */,
+				603439C86BA536B82254B9DE /* TextFormatTests.swift in Test Sources */,
+				5D2531BA4DE23C98ADE03715 /* CredentialStoreTests.swift in Test Sources */,
+				3402CC000000000000000004 /* MCPSettingsView.swift in Test Sources */,
+				3402CC000000000000000006 /* MCPPlatformIconProvider.swift in Test Sources */,
+				3402CC000000000000000009 /* MCPManagementUITests.swift in Test Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		3401CC000000000000000003 /* Bridge Sources */ = {
+			isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (3401CC00000000000000000A, 3401CC00000000000000000B);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		3401CC000000000000000005 = {isa = PBXTargetDependency; target = 3401CC000000000000000002; targetProxy = 3401CC000000000000000006; };
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		I001000000000000000000A1 /* Debug */ = {
@@ -407,9 +666,13 @@
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_CODE_COVERAGE = NO;
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
 				CLANG_ENABLE_OBJC_WEAK = YES;
+				ENABLE_CODE_COVERAGE = NO;
+				GCC_GENERATE_TEST_COVERAGE_FILES = NO;
+				GCC_INSTRUMENT_PROGRAM_FLOW_ARCS = NO;
 				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
 				CLANG_WARN_BOOL_CONVERSION = YES;
 				CLANG_WARN_COMMA = YES;
@@ -471,9 +734,13 @@
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_CODE_COVERAGE = NO;
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
 				CLANG_ENABLE_OBJC_WEAK = YES;
+				ENABLE_CODE_COVERAGE = NO;
+				GCC_GENERATE_TEST_COVERAGE_FILES = NO;
+				GCC_INSTRUMENT_PROGRAM_FLOW_ARCS = NO;
 				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
 				CLANG_WARN_BOOL_CONVERSION = YES;
 				CLANG_WARN_COMMA = YES;
@@ -524,10 +791,14 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ENABLE_CODE_COVERAGE = NO;
+				ENABLE_CODE_COVERAGE = NO;
+				GCC_GENERATE_TEST_COVERAGE_FILES = NO;
+				GCC_INSTRUMENT_PROGRAM_FLOW_ARCS = NO;
 				CODE_SIGN_ENTITLEMENTS = SimpleMelody/SimpleMelody.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_ASSET_PATHS = "";
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
@@ -539,7 +810,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.8.5;
+				MARKETING_VERSION = 1.8.6;
 				PRODUCT_BUNDLE_IDENTIFIER = com.simplemelody.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -552,10 +823,14 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ENABLE_CODE_COVERAGE = NO;
+				ENABLE_CODE_COVERAGE = NO;
+				GCC_GENERATE_TEST_COVERAGE_FILES = NO;
+				GCC_INSTRUMENT_PROGRAM_FLOW_ARCS = NO;
 				CODE_SIGN_ENTITLEMENTS = SimpleMelody/SimpleMelody.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_ASSET_PATHS = "";
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
@@ -567,10 +842,74 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.8.5;
+				MARKETING_VERSION = 1.8.6;
 				PRODUCT_BUNDLE_IDENTIFIER = com.simplemelody.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		B57A47805B9A0444327AA7F5 /* Debug */ = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                CODE_SIGN_STYLE = Automatic;
+                GENERATE_INFOPLIST_FILE = YES;
+                MACOSX_DEPLOYMENT_TARGET = 14.0;
+                PRODUCT_BUNDLE_IDENTIFIER = com.simplemelody.tests;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SDKROOT = macosx;
+                SKIP_INSTALL = YES;
+                SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) SMELODY_XCTEST";
+                SWIFT_VERSION = 5.0;
+            };
+            name = Debug;
+        };
+		5617C90EBFBC4F429CF3EB5C /* Release */ = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                CODE_SIGN_STYLE = Automatic;
+                GENERATE_INFOPLIST_FILE = YES;
+                MACOSX_DEPLOYMENT_TARGET = 14.0;
+                PRODUCT_BUNDLE_IDENTIFIER = com.simplemelody.tests;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SDKROOT = macosx;
+                SKIP_INSTALL = YES;
+                SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) SMELODY_XCTEST";
+                SWIFT_VERSION = 5.0;
+            };
+            name = Release;
+        };
+		3401CC000000000000000008 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_CODE_COVERAGE = NO;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				ENABLE_CODE_COVERAGE = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GCC_GENERATE_TEST_COVERAGE_FILES = NO;
+				GCC_INSTRUMENT_PROGRAM_FLOW_ARCS = NO;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) SIMPLEMELODY_MCP_BRIDGE";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		3401CC000000000000000009 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_CODE_COVERAGE = NO;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				ENABLE_CODE_COVERAGE = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GCC_GENERATE_TEST_COVERAGE_FILES = NO;
+				GCC_INSTRUMENT_PROGRAM_FLOW_ARCS = NO;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) SIMPLEMELODY_MCP_BRIDGE";
 				SWIFT_VERSION = 5.0;
 			};
 			name = Release;
@@ -595,6 +934,11 @@
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
+		};
+		B892A70AC240D416DE24234A = {isa = XCConfigurationList; buildConfigurations = (B57A47805B9A0444327AA7F5, 5617C90EBFBC4F429CF3EB5C); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		3401CC000000000000000007 = {
+			isa = XCConfigurationList; buildConfigurations = (3401CC000000000000000008, 3401CC000000000000000009);
+			defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
 	};

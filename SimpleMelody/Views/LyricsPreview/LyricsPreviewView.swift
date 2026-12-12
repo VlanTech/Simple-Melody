@@ -5,15 +5,12 @@ import SwiftUI
 import AppKit
 
 struct LyricsPreviewView: View {
-    @ObservedObject private var appSettings = AppSettings.shared
+    @State private var appSettings = AppSettings.shared
     @Bindable var song: Song
     /// 当前激活的段落 ID（从编辑区传过来，高亮用）
     let activeSectionID: UUID?
     /// 用户双击预览里的段落 → 通知编辑区跳转
     let onSelectSection: (UUID) -> Void
-    /// 预览歌词区的可视高度。末段跳转也要能顶到分界线下面。
-    @State private var lyricsViewportHeight: CGFloat = 0
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             songHeader
@@ -26,7 +23,7 @@ struct LyricsPreviewView: View {
                         lyricsBody
                             .padding(.bottom, 60)
                         Color.clear
-                            .frame(height: lyricsViewportHeight)
+                            .containerRelativeFrame(.vertical)
                             .accessibilityHidden(true)
                     }
                 }
@@ -38,28 +35,10 @@ struct LyricsPreviewView: View {
                         proxy.scrollTo(id, anchor: .top)
                     }
                 }
-                .background {
-                    GeometryReader { geo in
-                        Color.clear
-                            .onAppear {
-                                let height = geo.size.height
-                                DispatchQueue.main.async { updateLyricsViewport(height) }
-                            }
-                            .onChange(of: geo.size.height) { _, height in
-                                DispatchQueue.main.async { updateLyricsViewport(height) }
-                            }
-                    }
-                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color(NSColor.textBackgroundColor))
-    }
-
-    /// 只在高度真正变化时写入，避免预览区排版来回触发。
-    private func updateLyricsViewport(_ height: CGFloat) {
-        guard height > 1, abs(lyricsViewportHeight - height) > 0.5 else { return }
-        lyricsViewportHeight = height
     }
 
     // MARK: 歌曲信息头

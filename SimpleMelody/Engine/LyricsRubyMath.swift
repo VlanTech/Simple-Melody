@@ -32,26 +32,14 @@ enum LyricsRubyMath {
         ceil(font.ascender - font.descender)
     }
 
-    /// 粗细与搜索曲目输入框一致，用系统默认，不自绘粗条。
-    static let systemCaretWidth: CGFloat = 2
+    static let caretWidth: CGFloat = 2
 
-    /// 颜色与搜索框的系统插入点一致，不用正文颜色。
+    /// 与曲目库搜索框使用相同的系统插入点色，跟随当前外观和强调色。
     static var caretColor: NSColor { .textInsertionPointColor }
 
-    /// 插入点跳到另一个字形时，做一次线性滑动。
-    static let caretMoveDuration: TimeInterval = 0.1
-
-    static let caretMoveThreshold: CGFloat = 0.5
-
-    static func caretWidth(fontSize: CGFloat) -> CGFloat {
-        _ = fontSize
-        return systemCaretWidth
-    }
-
-    static func shouldAnimateCaretMove(from: CGRect, to: CGRect) -> Bool {
-        guard from.width > 0, from.height > 0, to.width > 0, to.height > 0 else { return false }
-        return abs(from.minX - to.minX) > caretMoveThreshold
-            || abs(from.minY - to.minY) > caretMoveThreshold
+    static func alignCaret(_ line: CGRect, scale: CGFloat) -> CGRect {
+        let x = ((line.minX - caretWidth / 2) * scale).rounded() / scale
+        return CGRect(x: x, y: line.minY, width: caretWidth, height: line.height)
     }
 
     /// 插入点落在汉字上，不落在上方的注音带。
@@ -80,27 +68,6 @@ enum LyricsRubyMath {
             width: rect.width,
             height: min(rect.height, baseLineHeight)
         )
-    }
-
-    /// 系统插入点：几何位置在汉字带，粗细与搜索框相同。
-    static func insertionRect(
-        fragment: CGRect,
-        extraRubyHeight: CGFloat,
-        baseLineHeight: CGFloat,
-        lineHasRuby: Bool,
-        fontSize: CGFloat
-    ) -> CGRect {
-        _ = fontSize
-        var rect = caretRect(
-            from: fragment,
-            extraRubyHeight: extraRubyHeight,
-            baseLineHeight: baseLineHeight,
-            lineHasRuby: lineHasRuby
-        )
-        if rect.width <= 1.5 {
-            rect.size.width = systemCaretWidth
-        }
-        return rect
     }
 
     /// 换行、回车、行分隔、段分隔。这些字形没有笔画，系统却会把选区底色铺满这一行剩下的空白。

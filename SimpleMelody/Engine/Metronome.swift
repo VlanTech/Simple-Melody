@@ -1,37 +1,18 @@
-// v1.7.7 Delta: 节拍器（声音 + 视觉闪烁）
-//
-// 声音设计：
-//   - tick.wav（滴/弱拍）= 1500Hz 正弦波 + 1ms 攻击噪声，50ms 指数衰减
-//   - tock.wav（答/强拍）= 800Hz 方波 + 1ms 攻击噪声，60ms 指数衰减
-//   - 两个 WAV 都是程序生成的（详见 ~/.minimax/skills 里同源方法），加到 app bundle 的 Resources/
-//   - 4/4 = 滴滴滴答、3/4 = 滴滴答、2/4 = 滴答、6/8 = 滴滴滴滴滴答
-//
-// 播放方案（替换之前的 NSSound，因为 NSSound 不支持真正并发）：
-//   - ClickPlayerPool 持 N 个 AVAudioPlayer 实例（默认 8）
-//   - 每次 play() 拿下一个 player，currentTime = 0 后 play()
-//   - AVAudioPlayer 每个实例是独立的 AVAudioPlayerNode，可真正并发
-//   - 池大小 8 足够覆盖 BPM 300（每拍 0.2s）以下的连续播放
-//
-// Timer 调度：
-//   - Timer.scheduledTimer 每 60/BPM 秒触发一次 fireBeat
-//   - fireBeat 不等前一个音播完，立即用池中下一个 player 触发新声音
-
+// 共享按需准备的短音池。仅在打拍时使用一个主线程计时器，UI 只观察整拍。
 import AppKit
 import AVFoundation
-import SwiftUI
-import Combine
+import Observation
 
 // MARK: - 池化播放器
 
 /// 池化的短音播放器：N 个 AVAudioPlayer 实例循环使用
 /// 解决单实例 AVAudioPlayer 多次 play() 会被截断的问题
 final class ClickPlayerPool {
-    private var players: [AVAudioPlayer]
+    private let players: [AVAudioPlayer]
     private var nextIndex: Int = 0
-    private let lock = NSLock()
 
-    /// 池大小在每分钟 300 拍时 8 个够用，更密可以再加大。
-    init?(url: URL, count: Int = 8) {
+    /// 300 BPM × 4 细分的最短间隔是 50 ms，两个样本分别为 50 / 60 ms。轮换三路留出余量。
+    init?(url: URL, count: Int = 3) {
         var pool: [AVAudioPlayer] = []
         for _ in 0..<count {
             // 每个实例独立加载
@@ -45,12 +26,11 @@ final class ClickPlayerPool {
     }
 
     /// 播放一次（不等前一个音完成，直接触发新的）
-    func play() {
-        lock.lock()
+    @MainActor func play(volume: Float) {
         let p = players[nextIndex]
         nextIndex = (nextIndex + 1) % players.count
-        lock.unlock()
         // 重新从头播放；如果上一个还没播完会被截断（这是短音，正常）
+        p.volume = volume
         p.currentTime = 0
         p.play()
     }
@@ -58,43 +38,146 @@ final class ClickPlayerPool {
 
 // MARK: - 控制器
 
+protocol MetronomeSoundPlaying: Sendable {
+    @MainActor func play(accent: Bool, volume: Float)
+}
+
+/// 初始化在线程池完成；交接后只在 MainActor 播放，不并发访问 AVAudioPlayer。
+private struct PreparedMetronomeSounds: MetronomeSoundPlaying, @unchecked Sendable {
+    let tick: ClickPlayerPool?
+    let tock: ClickPlayerPool?
+    @MainActor func play(accent: Bool, volume: Float) { (accent ? tock : tick)?.play(volume: volume) }
+}
+
+private enum MetronomeSounds {
+    // 首次真的启动打拍才创建，共用这一次准备结果；切歌不重复建立播放器。
+    static let prepared: Task<any MetronomeSoundPlaying, Never> = Task.detached(priority: .userInitiated) {
+        let tick = Bundle.main.url(forResource: "tick", withExtension: "wav")
+        let tock = Bundle.main.url(forResource: "tock", withExtension: "wav")
+        return PreparedMetronomeSounds(tick: tick.flatMap { ClickPlayerPool(url: $0) },
+                                       tock: tock.flatMap { ClickPlayerPool(url: $0) })
+    }
+    static func load() async -> any MetronomeSoundPlaying { await prepared.value }
+}
+
+enum BeatStrength: String, CaseIterable {
+    case strong = "强", weak = "弱", silent = "静音"
+    var next: Self {
+        switch self {
+        case .strong: return .weak
+        case .weak: return .silent
+        case .silent: return .strong
+        }
+    }
+}
+
+enum ClickTone: String, CaseIterable {
+    case classic = "经典", high = "清脆", low = "低沉"
+}
+
+struct TapTempo {
+    private var taps: [TimeInterval] = []
+
+    mutating func tap(at time: TimeInterval) -> Int? {
+        if let last = taps.last {
+            let gap = time - last
+            if gap < 0.15 { return nil }
+            if gap > 3.15 { taps.removeAll(keepingCapacity: true) }
+        }
+        taps.append(time)
+        if taps.count > 6 { taps.removeFirst() }
+        guard taps.count > 1 else { return nil }
+        let bpm = 60 * Double(taps.count - 1) / (time - taps[0])
+        return max(20, min(300, Int(bpm.rounded())))
+    }
+}
+
+struct MetronomeDraft: Equatable {
+    var tempo: String
+    var meter: String
+
+    init(_ timing: SongTiming) {
+        tempo = timing.bpm.map(String.init) ?? ""
+        meter = timing.beat.isEmpty ? "4/4" : timing.beat
+    }
+
+    var timing: SongTiming? {
+        let raw = tempo.trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.isEmpty { return SongTiming(bpm: nil, beat: meter) }
+        guard let bpm = Int(raw), (20...300).contains(bpm) else { return nil }
+        return SongTiming(bpm: bpm, beat: meter)
+    }
+
+    mutating func step(_ delta: Int) {
+        tempo = String(max(20, min(300, (timing?.bpm ?? 120) + delta)))
+    }
+}
+
 @MainActor
-final class MetronomeController: ObservableObject {
-    @Published var isRunning: Bool = false
+@Observable
+final class MetronomeController {
+    var isRunning: Bool = false
     /// 按各段拍数往下打。和自由打拍共用一个计时器，不会同时响。
-    @Published var isFollowing: Bool = false
+    var isFollowing: Bool = false
     /// 跟段打拍刚进入的段落下标。空表示没在跟。
-    @Published var followSectionIndex: Int? = nil
-    /// 0..<beatsPerMeasure，当前拍高亮（用于视觉闪烁）
-    @Published var currentBeat: Int = 0
+    var followSectionIndex: Int? = nil
+    var currentBeat = 0
+    private(set) var pulse = 0
+    private(set) var strengths: [BeatStrength] = [.weak, .weak, .weak, .strong]
+    var tone: ClickTone = .classic
+    var volume: Float = 1
+    var haptics = false
+    private(set) var subdivision = 1
+    @ObservationIgnored private var subBeat = 0
+    @ObservationIgnored private var mutedBeat = false
+    @ObservationIgnored private var meter = "4/4"
 
-    private var timer: Timer?
-    private var bpm: Int = 120
-    private var beatsPerMeasure: Int = 4
-    private var followCounts: [Int] = []
-    private var followBeatIndex: Int = 0
+    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var bpm: Int = 120
+    @ObservationIgnored private var beatsPerMeasure: Int = 4
+    @ObservationIgnored private var followCounts: [Int] = []
+    @ObservationIgnored private var followCursor = 0
+    @ObservationIgnored private var beatsLeft = 0
     /// 这一轮计时还要不要继续。最后一拍响完会关掉，避免再排下一次。
-    private var armed = false
+    @ObservationIgnored private var armed = false
 
-    // 弱拍（滴）+ 强拍（答）两个池
-    private let tickPool: ClickPlayerPool?
-    private let tockPool: ClickPlayerPool?
+    @ObservationIgnored private var sounds: (any MetronomeSoundPlaying)?
+    @ObservationIgnored private var soundTask: Task<Void, Never>?
+    private let loadSounds: @Sendable () async -> any MetronomeSoundPlaying
 
-    init() {
-        // 从 bundle 加载两个 WAV
-        let tickURL = Bundle.main.url(forResource: "tick", withExtension: "wav")
-        let tockURL = Bundle.main.url(forResource: "tock", withExtension: "wav")
-        self.tickPool = tickURL.flatMap { ClickPlayerPool(url: $0, count: 8) }
-        self.tockPool = tockURL.flatMap { ClickPlayerPool(url: $0, count: 8) }
+    init(loadSounds: @escaping @Sendable () async -> any MetronomeSoundPlaying = { await MetronomeSounds.load() }) {
+        self.loadSounds = loadSounds
     }
 
     func update(bpm: Int?, beat: String) {
-        let b = max(20, min(bpm ?? 120, 300))
-        self.bpm = b
-        self.beatsPerMeasure = Self.beatsCount(from: beat)
+        let speed = max(20, min(bpm ?? 120, 300))
+        let changed = self.bpm != speed
+        self.bpm = speed
+        if meter != beat {
+            // 跟段的段落拍数按原拍号对齐，换拍号后不能继续沿用。
+            if isFollowing { stopFollow() }
+            meter = beat
+            beatsPerMeasure = Self.beatsCount(from: beat)
+            strengths = Array(repeating: .weak, count: beatsPerMeasure - 1) + [.strong]
+            currentBeat = 0
+            subBeat = 0
+        }
+        if changed, timer != nil { armTimer() }
     }
 
-    /// 从 "4/4" / "3/4" / "6/8" 等解析每小节拍数。和段落拍数用同一份。
+    func cycleBeat(_ index: Int) {
+        guard strengths.indices.contains(index) else { return }
+        strengths[index] = strengths[index].next
+    }
+
+    func setSubdivision(_ count: Int) {
+        guard (1...4).contains(count), count != subdivision else { return }
+        subdivision = count
+        subBeat = 0
+        if timer != nil { armTimer() }
+    }
+
+    /// 从拍号解析每小节拍数，与段落编辑器共用相同规则。
     static func beatsCount(from beat: String) -> Int {
         SectionDragMath.sectionBeatsPerBar(meter: beat)
     }
@@ -132,14 +215,13 @@ final class MetronomeController: ObservableObject {
         currentBeat = 0
     }
 
-    /// 按各段拍数连续打。开始前先停掉自由打拍。counts 已经按拍号对齐。
+    /// 按各段实际拍数连续打，允许段落在小节中间交接。
     func startFollow(counts: [Int]) {
         guard !counts.isEmpty else { return }
         isRunning = false
         disarm()
         endFollow()
         followCounts = counts
-        followBeatIndex = 0
         isFollowing = true
         currentBeat = 0
         scheduleTimer()
@@ -155,63 +237,91 @@ final class MetronomeController: ObservableObject {
 
     private func disarm() {
         armed = false
+        subBeat = 0
         timer?.invalidate()
         timer = nil
+        soundTask?.cancel()
+        soundTask = nil
     }
 
     private func endFollow() {
         isFollowing = false
         followSectionIndex = nil
         followCounts = []
-        followBeatIndex = 0
+        followCursor = 0
+        beatsLeft = 0
     }
 
     private func scheduleTimer() {
-        let interval = 60.0 / Double(bpm)
-        // 启动时立即响一次，给用户即时反馈。最后一拍会把 armed 关掉。
         armed = true
+        guard sounds != nil else {
+            guard soundTask == nil else { return }
+            let load = loadSounds
+            soundTask = Task { [weak self] in
+                let prepared = await load()
+                guard !Task.isCancelled, let self else { return }
+                self.sounds = prepared
+                self.soundTask = nil
+                guard self.armed, self.isRunning || self.isFollowing else { return }
+                self.scheduleTimer()
+            }
+            return
+        }
         fireBeat()
-        guard armed else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.fireBeat()
+        if armed { armTimer() }
+    }
+
+    // 调速时只重排下次到期时间，避免连按加减或 Tap 时重复触发第一拍。
+    private func armTimer() {
+        timer?.invalidate()
+        let interval = 60 / (Double(bpm) * Double(subdivision))
+        let clock = Timer(timeInterval: interval, repeats: true) { [weak self] clock in
+            MainActor.assumeIsolated {
+                guard let self, self.timer === clock, self.armed else { return }
+                self.fireBeat()
             }
         }
+        clock.fireDate = Date(timeIntervalSinceNow: interval)
+        timer = clock
+        RunLoop.main.add(clock, forMode: .common)
+    }
+
+    private func click(accent: Bool, level: Float) {
+        guard volume > 0 else { return }
+        let useLow = tone == .classic ? accent : tone == .low
+        let gain: Float = tone == .classic || accent ? 1 : 0.55
+        sounds?.play(accent: useLow, volume: volume * level * gain)
     }
 
     private func fireBeat() {
-        if isFollowing {
-            fireFollowBeat()
+        guard isFollowing || isRunning else { return }
+        defer { if armed { subBeat = (subBeat + 1) % subdivision } }
+        if subBeat != 0 {
+            if !mutedBeat { click(accent: false, level: 0.4) }
+            if isFollowing, beatsLeft == 0, followCursor == followCounts.count, subBeat == subdivision - 1 {
+                finishFollow()
+            }
             return
         }
-        guard isRunning else { return }
-        // 强拍 = 每小节最后一拍（index == beatsPerMeasure - 1）
-        // 4/4 = 滴滴滴答、3/4 = 滴滴答、2/4 = 滴答、6/8 = 滴滴滴滴滴答
-        let isAccent = (currentBeat == beatsPerMeasure - 1)
-        let pool = isAccent ? tockPool : tickPool
-        pool?.play()  // 池中下一个 player 立即播放（不等前一个完成）
-        // 更新 currentBeat 让视觉高亮跟随
+        if isFollowing, beatsLeft == 0 {
+            // 只在段落交界处移动一次游标，不按每拍从第一段重新扫描。
+            while followCursor < followCounts.count && followCounts[followCursor] <= 0 { followCursor += 1 }
+            guard followCursor < followCounts.count else { finishFollow(); return }
+            followSectionIndex = followCursor
+            beatsLeft = followCounts[followCursor]
+            followCursor += 1
+        }
+        let strength = strengths[currentBeat]
+        mutedBeat = strength == .silent
+        if !mutedBeat {
+            click(accent: strength == .strong, level: 1)
+            if haptics { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+        }
         currentBeat = (currentBeat + 1) % beatsPerMeasure
-    }
-
-    /// 段与段之间不改间隔。下一拍仍是下一次计时，滚动只是顺手通知。
-    private func fireFollowBeat() {
-        guard let section = SectionDragMath.sectionIndex(atBeat: followBeatIndex, counts: followCounts) else {
-            finishFollow()
-            return
-        }
-        if SectionDragMath.beatStartsSection(beatIndex: followBeatIndex, counts: followCounts) {
-            followSectionIndex = section
-        }
-        let measure = max(1, beatsPerMeasure)
-        let place = followBeatIndex % measure
-        let isAccent = place == measure - 1
-        let pool = isAccent ? tockPool : tickPool
-        pool?.play()
-        currentBeat = (place + 1) % measure
-        followBeatIndex += 1
-        if SectionDragMath.sectionIndex(atBeat: followBeatIndex, counts: followCounts) == nil {
-            finishFollow()
+        pulse &+= 1
+        if isFollowing {
+            beatsLeft -= 1
+            if beatsLeft == 0, followCursor == followCounts.count, subdivision == 1 { finishFollow() }
         }
     }
 
@@ -226,100 +336,6 @@ final class MetronomeController: ObservableObject {
 
     deinit {
         timer?.invalidate()
-    }
-}
-
-// MARK: - SwiftUI 视图
-
-struct MetronomeView: View {
-    @ObservedObject var controller: MetronomeController
-    let bpm: Int?
-    let beat: String
-    /// 各段已经对齐的拍数，顺序与歌曲段落一致。
-    let followCounts: [Int]
-
-    /// 视觉闪烁的"亮"状态：每拍 currentBeat 变化瞬间变亮，0.10s 回落
-    @State private var flashOn: Bool = false
-
-    private var audible: Bool { controller.isRunning || controller.isFollowing }
-
-    var body: some View {
-        HStack(spacing: 6) {
-            // 闪烁指示圆点：外圈光环 + 内圈实心
-            ZStack {
-                Circle()
-                    .fill(Color.accentColor.opacity(0.3))
-                    .frame(width: 10, height: 10)
-                    .scaleEffect(flashOn && audible ? 2.4 : 1.0)
-                    .opacity(flashOn && audible ? 0.0 : 0.0)
-                    .animation(.easeOut(duration: 0.30), value: flashOn)
-                Circle()
-                    .fill(Color.accentColor)
-                    .frame(width: 10, height: 10)
-                    .scaleEffect(flashOn && audible ? 1.7 : (audible ? 1.0 : 0.6))
-                    .opacity(flashOn && audible ? 1.0 : (audible ? 0.7 : 0.3))
-                    .animation(.easeOut(duration: 0.10), value: flashOn)
-            }
-            .frame(width: 24, height: 24)
-            .onChange(of: controller.currentBeat) { _, _ in
-                guard audible else { return }
-                // 每拍 currentBeat 变时触发一次闪烁
-                flashOn = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) {
-                    flashOn = false
-                }
-            }
-
-            // 启动 / 停止按钮
-            Button {
-                controller.update(bpm: bpm, beat: beat)
-                controller.toggle()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: controller.isRunning ? "stop.fill" : "play.fill")
-                        .imageScale(.small)
-                    Text(controller.isRunning ? L("停止") : L("节拍器"))
-                        .font(.caption)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(controller.isRunning
-                              ? Color.red.opacity(0.15)
-                              : Color.accentColor.opacity(0.12))
-                )
-                .foregroundStyle(controller.isRunning ? Color.red : Color.accentColor)
-            }
-            .buttonStyle(.plain)
-            .help(controller.isRunning ? L("停止节拍器") : L("启动节拍器"))
-
-            Button {
-                controller.update(bpm: bpm, beat: beat)
-                if controller.isFollowing {
-                    controller.stopFollow()
-                } else {
-                    controller.startFollow(counts: followCounts)
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: controller.isFollowing ? "stop.fill" : "play.fill")
-                        .imageScale(.small)
-                    Text(controller.isFollowing ? L("停止") : L("跟段"))
-                        .font(.caption)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(controller.isFollowing
-                              ? Color.red.opacity(0.15)
-                              : Color.accentColor.opacity(0.12))
-                )
-                .foregroundStyle(controller.isFollowing ? Color.red : Color.accentColor)
-            }
-            .buttonStyle(.plain)
-            .help(controller.isFollowing ? L("停止按段落打拍") : L("按段落打拍"))
-        }
+        soundTask?.cancel()
     }
 }

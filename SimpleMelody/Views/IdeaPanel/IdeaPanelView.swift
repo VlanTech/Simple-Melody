@@ -7,6 +7,7 @@ import AppKit
 struct IdeaPanelView: View {
     @Environment(\.modelContext) private var context
     @EnvironmentObject private var editUndo: SongEditUndoCenter
+    @EnvironmentObject private var imagineSession: ImagineSession
     @Bindable var song: Song
 
     @State private var ideaTypeFilter: String = "All"
@@ -14,6 +15,10 @@ struct IdeaPanelView: View {
     @State private var newIdeaType: String = "Inspiration"
     @FocusState private var composerFocused: Bool
     @State private var composerBaseline: String?
+
+    private var wholeSongLocked: Bool {
+        ImagineRunBook.locksWholeSong(run: imagineSession.run, songID: song.id.uuidString)
+    }
 
     var filteredIdeas: [SongIdea] {
         let base = song.orderedIdeas
@@ -34,6 +39,8 @@ struct IdeaPanelView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .disabled(wholeSongLocked)
+        .overlay { if wholeSongLocked { ImagineBusyMask() } }
         .background(Color(NSColor.controlBackgroundColor))
         .onChange(of: composerFocused) { _, focused in
             commitComposerFocus(focused)
@@ -157,6 +164,7 @@ struct IdeaPanelView: View {
                     IdeaCard(idea: idea) {
                         delete(idea)
                     } onTypeChange: { newType in
+                        guard !wholeSongLocked else { return }
                         editUndo.record(.editIdeaType, songs: [song])
                         idea.ideaType = newType
                         try? context.save()
@@ -187,6 +195,7 @@ struct IdeaPanelView: View {
     // MARK: 操作
 
     private func addIdea() {
+        guard !wholeSongLocked else { return }
         let trimmed = newIdeaContent.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         editUndo.record(.addIdea, songs: [song])
@@ -219,6 +228,7 @@ struct IdeaPanelView: View {
     }
 
     private func delete(_ idea: SongIdea) {
+        guard !wholeSongLocked else { return }
         // v1.3：删除前确认
         // v1.4: localizedName 已经是翻译后的字符串（key 驱动），不要再包 L()
         let title = idea.typePreset.localizedName
@@ -293,7 +303,8 @@ private struct IdeaCard: View {
                 onEditingSessionEnd: { before in
                     commitIdeaText(before: before)
                 },
-                dropsFieldUndoOnSessionEnd: true
+                dropsFieldUndoOnSessionEnd: true,
+                sizesInLayout: true
             )
             .padding(6)
             .background(

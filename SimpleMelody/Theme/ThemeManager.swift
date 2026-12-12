@@ -13,6 +13,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
 }
 
 final class ThemeManager: ObservableObject {
+    static let shared = ThemeManager()
     @AppStorage("app.theme.choice") private var storedChoice: String = AppTheme.system.rawValue
     @Published var theme: AppTheme = .system
 

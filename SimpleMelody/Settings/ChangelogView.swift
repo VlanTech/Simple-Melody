@@ -173,9 +173,104 @@ enum ChangelogContent {
 
 static let entries: [Entry] = [
         Entry(
+            version: "v1.8.6",
+            date: "2026-12-13",
+            isLatest: true,
+            bodyMarkdown: """
+【新增】
+• 节拍器支持 Tap 测速、点击数字修改 BPM、自定义拍号和逐拍切换强弱或静音。试拍满意后可保存速度和拍号
+• 按住 ⌘ 点击段落的 − 或 + 可逐拍微调，松开后按整小节对齐
+• 开通MCP服务，支持IDE控制
+• 曲目库备份支持完整恢复作品、文件夹和回收站
+【优化】
+• 歌词文件保留空行、多行灵感和注音位置，继续兼容旧格式
+• API Key 改由系统钥匙串保存
+• 改进词曲炼成与 Imagine 创作引导，对齐 Suno 工作流
+• 提升稳定性和响应速度
+• 优化了部分UI显示和交互
+【修复】
+• 修复了打开节拍器时自动选中 BPM、关闭时自动选中歌名的问题
+""",
+            bodyMarkdownZHT: """
+【新增】
+• 節拍器支援 Tap 測速、點按數字修改 BPM、自訂拍號及逐拍切換強弱或靜音。試拍後可儲存速度和拍號
+• 按住 ⌘ 點按段落的 − 或 + 可逐拍微調，放開後按完整小節對齊
+• 開通 MCP 服務，支援 IDE 控制
+• 曲庫備份支援完整還原作品、資料夾和資源回收桶
+【最佳化】
+• 歌詞檔保留空行、多行靈感和注音位置，繼續相容舊格式
+• API Key 改由系統鑰匙圈儲存
+• 改進詞曲煉成與 Imagine 創作引導，對齊 Suno 工作流程
+• 提升穩定性和回應速度
+• 最佳化了部分介面顯示和互動
+【修復】
+• 修正了開啟節拍器時自動選取 BPM、關閉時自動選取歌名的問題
+""",
+            bodyMarkdownEN: """
+【Added】
+• Tap out a tempo, click the BPM to type it, set a custom meter and accent or mute individual beats. Save the tempo and meter when they feel right
+• Hold ⌘ and click − or + on a section to adjust one beat at a time. Release ⌘ to snap to bar boundaries
+• Added MCP service with IDE control support
+• Restore songs, folders and Trash from a complete library backup
+【Improved】
+• Lyric files preserve blank lines, multiline ideas and reading positions; older files remain supported
+• API keys are now stored in the system Keychain
+• Refined Forge and Imagine writing guidance and aligned the Suno workflow
+• Improved stability and responsiveness
+• Refined parts of the interface and its interactions
+【Fixed】
+• Opening the metronome no longer selects the BPM, and closing it no longer selects the song title
+""",
+            bodyMarkdownJA: """
+【追加】
+• メトロノームでタップテンポ、BPM の直接入力、拍子の設定、各拍の強弱・無音の切り替えができます。試したテンポと拍子は曲に保存できます
+• ⌘ を押しながらセクションの − または + をクリックすると 1 拍ずつ、放すと小節単位で調整できます
+• MCP サービスを開放し、IDE からの操作に対応しました
+• 完全バックアップから曲、フォルダ、ゴミ箱を復元できます
+【改善】
+• 空行、複数行の着想、読みの位置を保持し、旧形式も引き続き読み込めます
+• API Key をシステムのキーチェーンに保存します
+• 詞・曲錬成と Imagine の創作ガイドを改善し、Suno の手順に合わせました
+• 安定性と応答速度を向上しました
+• 一部の画面表示と操作を改善しました
+【修正】
+• メトロノームを開くと BPM が、閉じると曲名が自動選択される問題を修正しました
+""",
+            bodyMarkdownKO: """
+【추가】
+• 메트로놈에서 탭 템포, BPM 직접 입력, 박자표 설정과 각 박의 강약 및 무음 전환을 지원합니다. 들어 본 뒤 속도와 박자표를 곡에 저장할 수 있습니다
+• ⌘ 키를 누른 채 섹션의 − 또는 +를 클릭하면 한 박씩, 키를 놓으면 마디 단위로 조절합니다
+• MCP 서비스를 개방하여 IDE 제어를 지원합니다
+• 전체 라이브러리 백업에서 곡, 폴더, 휴지통을 복원할 수 있습니다
+【개선】
+• 빈 줄, 여러 줄 영감과 읽기 위치를 보존하며 이전 파일도 지원합니다
+• API Key를 시스템 키체인에 저장합니다
+• 연마 및 Imagine 창작 지침을 개선하고 Suno 작업 흐름에 맞췄습니다
+• 안정성과 응답 속도를 개선했습니다
+• 일부 화면 표시와 조작을 개선했습니다
+【수정】
+• 메트로놈을 열면 BPM이, 닫으면 곡 제목이 자동으로 선택되던 문제를 수정했습니다
+""",
+            bodyMarkdownES: """
+【Novedades】
+• Marca el tempo, haz clic en los BPM para escribirlos, personaliza el compás y acentúa o silencia cada pulso. Guarda el tempo y el compás cuando quieras
+• Pulsa ⌘ y haz clic en − o + para ajustar la sección pulso a pulso. Suelta ⌘ para ajustar por compases
+• Se habilitó el servicio MCP con compatibilidad para control desde IDE
+• Restauración de canciones, carpetas y papelera desde una copia completa
+【Mejoras】
+• Los archivos conservan líneas vacías, ideas de varias líneas y posiciones de lectura; siguen admitiendo archivos antiguos
+• Las claves API se guardan en el llavero del sistema
+• Se mejoraron las guías de Forge e Imagine y el flujo de trabajo con Suno
+• Se mejoraron la estabilidad y la velocidad de respuesta
+• Se mejoraron algunos aspectos de la interfaz y su interacción
+【Corrección】
+• Al abrir el metrónomo ya no se seleccionan los BPM ni se selecciona el título al cerrarlo
+"""
+        ),
+        Entry(
             version: "v1.8.5",
             date: "2026-10-13",
-            isLatest: true,
+            isLatest: false,
             bodyMarkdown: """
 【新增】
 • 段落里可以设定这一段的拍数。拍数按歌曲节拍对齐，一次加减一小节；没设过的段落按一小节算

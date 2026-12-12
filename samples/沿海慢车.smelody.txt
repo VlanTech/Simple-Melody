@@ -1,0 +1,54 @@
+# Simple Melody Text Format: 2
+【Song Info】
+Title: "沿海慢车"
+Artist: "小满"
+Album: ""
+Languages: "zh"
+Tags: "民谣, 木吉他, 夏天"
+Beat: "4\/4"
+BPM: 92
+Key: "D Major"
+
+【Section】
+Marker: "[Verse]"
+Type: "Verse"
+CustomName: ""
+CustomTag: ""
+Color: "#5B9BD5"
+Collapsed: false
+Beats: 16
+Lyrics:
+    风从半开的车窗挤进来
+    吹乱你画在票根上的海
+    隧道一黑，玻璃就变成镜子
+    我看见你，偷偷练习告白
+
+【Section】
+Marker: "[Chorus]"
+Type: "Chorus"
+CustomName: ""
+CustomTag: ""
+Color: "#FF6B6B"
+Collapsed: false
+Beats: 16
+Lyrics:
+    再慢一点吧，沿海的慢车
+    让这一站的晚霞多停一刻
+    等到海浪替我数完四拍
+    我就把那句话唱出来
+
+【Idea】
+Type: "Inspiration"
+Content:
+    隧道里看不见海，却能看清玻璃上映着的两个人。
+
+【Idea】
+Type: "Setting"
+Content:
+    前奏用车轮声数四拍。副歌第一句只留木吉他。
+
+【Idea】
+Type: "Note"
+Content:
+    最后一句试试晚一拍再进。
+【End】

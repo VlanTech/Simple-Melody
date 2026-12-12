@@ -168,7 +168,7 @@ enum SectionLyricCodec {
     static func isNotesMarker(_ trimmed: String, extraLabels: [String] = []) -> Bool {
         let key = markerKey(trimmed)
         let lower = key.lowercased()
-        if lower == "notes" || lower == "section notes" { return true }
+        if ["notes", "section notes", "セクションのメモ", "セクションメモ", "섹션 메모", "단락 메모", "notas de sección", "notas de la sección"].contains(lower) { return true }
         if key.contains("段落笔记") || key.contains("段落筆記") { return true }
         if extraLabels.contains(where: { label in
             key == label || key.contains(label) || lower == label.lowercased()
@@ -188,10 +188,9 @@ enum SectionLyricCodec {
         return lines
     }
 
-    /// 文件里的拍数收成能打的整小节。没写 Beats 时保持 0，不当成已经设过。
-    static func storedBeatCount(parsed: Int, meter: String) -> Int {
-        guard parsed > 0 else { return 0 }
-        return SectionDragMath.alignedSectionBeatCount(stored: parsed, meter: meter)
+    /// 旧格式也可存非整小节。没写 Beats 时保持未设定。
+    static func storedBeatCount(parsed: Int, meter _: String) -> Int {
+        max(0, parsed)
     }
 
     /// `Beats: 16` 或 `拍数: 16`。歌曲节拍 `Beat: 4/4` 不是这一段的拍数。
@@ -221,7 +220,7 @@ enum SectionLyricCodec {
     ) -> [String] {
         var lines: [String] = [marker]
         if options.beats {
-            let played = SectionDragMath.alignedSectionBeatCount(stored: beatCount, meter: meter)
+            let played = SectionDragMath.effectiveSectionBeatCount(stored: beatCount, meter: meter)
             lines.append("  Beats: \(played)")
         }
         if options.writesLyricBody {
@@ -281,7 +280,17 @@ enum SectionLyricCodec {
         for raw in lines {
             let line = raw
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty { continue }
+            if trimmed.isEmpty {
+                if marker != nil {
+                    switch block {
+                    case .body: body.append("")
+                    case .translation: translation.append("")
+                    case .notes: notes.append("")
+                    case .ruby: ruby.append("")
+                    }
+                }
+                continue
+            }
             if trimmed.hasPrefix("#") { continue }
             if line.hasPrefix("===") { continue }
             if line.hasPrefix("【") && line.hasSuffix("】") { break }
@@ -310,11 +319,11 @@ enum SectionLyricCodec {
             }
             switch block {
             case .translation:
-                translation.append(unindent(trimmed))
+                translation.append(unindent(line))
             case .notes:
-                notes.append(unindent(trimmed))
+                notes.append(unindent(line))
             case .ruby:
-                ruby.append(unindent(trimmed))
+                ruby.append(unindent(line))
             case .body:
                 body.append(line)
             }

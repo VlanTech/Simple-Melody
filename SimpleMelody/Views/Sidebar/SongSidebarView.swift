@@ -4,6 +4,14 @@
 import SwiftUI
 import SwiftData
 import AppKit
+import Observation
+
+/// List constructs row values even for offscreen songs. Build the menu tree only when SwiftUI requests it.
+private struct SongMenuContent<Actions: View>: View {
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View { actions() }
+}
 
 struct SongSidebarView: View {
     /// 根目录歌曲共用这一栏。文件夹用自己的 id，避免和根目录串成同一条缝。
@@ -11,14 +19,13 @@ struct SongSidebarView: View {
 
     @Environment(\.modelContext) private var context
     @EnvironmentObject private var editUndo: SongEditUndoCenter
+    @EnvironmentObject private var imagineSession: ImagineSession
+    let songs: [Song]
     @Binding var selectedSongIDs: Set<UUID>
-    @StateObject private var reorderLine = SongReorderLineState()
+    @State private var reorder = SongLibraryReorder()
     /// v1.7.9 Delta+: 排序 + 搜索状态由 ContentView 持有（保证切歌方向判定和 UI 显示顺序一致）
     @Binding var sortMode: SongSortMode
     @Binding var searchText: String
-
-    @Query(sort: [SortDescriptor(\Song.sortOrder, order: .forward), SortDescriptor(\Song.updatedAt, order: .reverse)])
-    private var songs: [Song]
 
     @Query(sort: [SortDescriptor(\SongFolder.sortOrder, order: .forward)])
     private var folders: [SongFolder]
@@ -35,19 +42,7 @@ struct SongSidebarView: View {
 
     /// 根目录歌曲（不在任何文件夹里）
     private var rootSongs: [Song] {
-        songs.filter { $0.folder == nil }
-            .sorted { $0.sortOrder < $1.sortOrder }
-    }
-
-    /// 按 ID 找歌曲
-    private func findSong(_ id: UUID) -> Song? {
-        songs.first { $0.id == id }
-    }
-
-    /// 当前多选对应的歌曲列表（按 sortOrder 排序）
-    private var selectedSongs: [Song] {
-        selectedSongIDs.compactMap { findSong($0) }
-            .sorted { $0.sortOrder < $1.sortOrder }
+        Song.inManualOrder(songs.filter { $0.folder == nil })
     }
 
     private func filtered(_ list: [Song]) -> [Song] {
@@ -56,17 +51,6 @@ struct SongSidebarView: View {
             song.title.localizedCaseInsensitiveContains(searchText) ||
             song.artist.localizedCaseInsensitiveContains(searchText) ||
             song.tagsString.localizedCaseInsensitiveContains(searchText)
-        }
-    }
-
-    private var sortedSongs: [Song] {
-        switch sortMode {
-        case .manual:
-            return songs.sorted { $0.sortOrder < $1.sortOrder }
-        case .recent:
-            return songs.sorted { $0.updatedAt > $1.updatedAt }
-        case .title:
-            return songs.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
         }
     }
 
@@ -178,51 +162,44 @@ struct SongSidebarView: View {
     // MARK: 列表（v1.5.2：文件夹 + 根目录 + 回收站 + 多选）
 
     private var songList: some View {
-        List(selection: $selectedSongIDs) {
+        let selection = selectedSongIDs
+        let visibleSelection = selection.filter { !reorder.hides($0) }
+        // Only batch menus consume this array. Resolve it once for all folders and rows.
+        let selectedSongs = selection.count > 1 ? Song.inManualOrder(songs.filter { selection.contains($0.id) }) : []
+        let topFolders = rootFolders
+        return List(selection: Binding(
+            get: { visibleSelection },
+            set: { if reorder.sourceID == nil && reorder.settlingRows.isEmpty { selectedSongIDs = $0 } }
+        )) {
             // 根目录歌曲
             let visibleRootSongs = filtered(rootSongs)
             ForEach(Array(visibleRootSongs.enumerated()), id: \.element.id) { index, song in
                 SongRow(
                     song: song,
-                    reorderLine: reorderLine,
+                    reorder: reorder,
                     groupID: Self.rootReorderGroup,
                     isGroupTop: index == 0,
-                    isGroupBottom: index == visibleRootSongs.count - 1,
-                    onDrop: { ids, dropY, midY in
-                        self.handleSongDrop(draggedIDs: ids, target: song, dropY: dropY, targetMidY: midY)
-                    }
+                    isGroupBottom: index == visibleRootSongs.count - 1
                 )
                     .tag(song.id)
                     .contextMenu {
-                        songContextMenu(for: song, allSelectedSongs: selectedSongs)
+                        SongMenuContent { songContextMenu(for: song, allSelectedSongs: selectedSongs) }
                     }
             }
 
             // 文件夹
-            ForEach(rootFolders) { folder in
+            ForEach(topFolders) { folder in
                 FolderSection(
                     folder: folder,
                     selectedSongIDs: $selectedSongIDs,
                     currentSelection: selectedSongs,
-                    onDropToFolder: { ids in
-                        self.handleSongDropToFolderEnd(draggedIDs: ids, folder: folder)
-                    },
-                    onDropInFolder: { target, ids, dropY, midY in
-                        self.handleSongDropInFolder(
-                            draggedIDs: ids,
-                            target: target,
-                            folder: folder,
-                            dropY: dropY,
-                            targetMidY: midY
-                        )
-                    },
                     onMoveUp: { song in self.moveSongUp(song) },
                     onMoveDown: { song in self.moveSongDown(song) },
                     onMoveToFolder: { songs, target in self.moveSongsToFolder(songs, folder: target) },
-                    allFolders: rootFolders,
+                    allFolders: topFolders,
                     onFolderMoveUp: { self.moveFolderUp(folder) },
                     onFolderMoveDown: { self.moveFolderDown(folder) },
-                    reorderLine: reorderLine
+                    reorder: reorder
                 )
             }
 
@@ -232,13 +209,35 @@ struct SongSidebarView: View {
                     folder: trash,
                     selectedSongIDs: $selectedSongIDs,
                     currentSelection: selectedSongs,
-                    reorderLine: reorderLine
+                    reorder: reorder
                 )
             }
         }
         .listStyle(.sidebar)
+        .background {
+            SongReorderAnchor(configure: { [songs, folders, context, editUndo, selection = $selectedSongIDs] view in
+                reorder.configure(
+                    viewport: view,
+                    onSelect: { selection.wrappedValue = [$0] },
+                    allowsDrop: { Self.makeSongMove(from: $0, to: $1, songs: songs, folders: folders) != nil },
+                    onDrop: { source, destination in
+                        guard !MCPWork.shared.isLocked else { return }
+                        if let move = Self.makeSongMove(from: source, to: destination, songs: songs, folders: folders) {
+                            Self.applySongMove(move, context: context, editUndo: editUndo)
+                        }
+                    }
+                )
+            })
+        }
         .overlay {
-            if sortedSongs.isEmpty && folders.isEmpty {
+            SongReorderOverlay(reorder: reorder, songs: songs, selection: selection)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .onAppear { reorder.start() }
+        .onDisappear { reorder.stop() }
+        .overlay {
+            if songs.isEmpty && folders.isEmpty {
                 emptyState
             }
         }
@@ -279,6 +278,7 @@ struct SongSidebarView: View {
             Button(L("新建段落"), systemImage: "plus.rectangle.on.rectangle") {
                 addSection(to: song)
             }
+            .disabled(ImagineRunBook.locksWholeSong(run: imagineSession.run, songID: song.id.uuidString))
             Button(L("复制"), systemImage: "doc.on.doc") {
                 duplicate(song)
             }
@@ -431,6 +431,7 @@ struct SongSidebarView: View {
     }
 
     private func addSection(to song: Song) {
+        guard !ImagineRunBook.locksWholeSong(run: imagineSession.run, songID: song.id.uuidString) else { return }
         editUndo.record(.addSection, songs: [song])
         let next = SongSection(order: song.orderedSections.count, typeName: "Verse")
         next.song = song
@@ -441,6 +442,7 @@ struct SongSidebarView: View {
 
     /// 导入歌曲（v1.5.2：支持多选文件）
     private func importSongs() {
+        guard !MCPWork.shared.isLocked else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.plainText]
         panel.allowsMultipleSelection = true
@@ -450,7 +452,7 @@ struct SongSidebarView: View {
         panel.title = L("导入歌曲")
 
         panel.begin { response in
-            guard response == .OK, !panel.urls.isEmpty else { return }
+            guard !MCPWork.shared.isLocked, response == .OK, !panel.urls.isEmpty else { return }
             var importedCount = 0
             var firstImported: Song?
             for url in panel.urls {
@@ -478,6 +480,7 @@ struct SongSidebarView: View {
 
     /// 批量导入文件夹（v1.5.2：只扫顶层，不递归套娃，归到同名文件夹）
     private func importFolder() {
+        guard !MCPWork.shared.isLocked else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -488,7 +491,7 @@ struct SongSidebarView: View {
         panel.title = L("批量导入文件夹")
 
         panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
+            guard !MCPWork.shared.isLocked, response == .OK, let url = panel.url else { return }
             do {
                 let count = try SongImporter.importFolderFlat(at: url, into: context)
                 let alert = NSAlert()
@@ -509,32 +512,10 @@ struct SongSidebarView: View {
     }
 
     private func duplicate(_ song: Song) {
-        let copy = Song(
-            title: song.title + " " + L("副本"),
-            artist: song.artist,
-            album: song.album,
-            languages: song.languages,
-            bpm: song.bpm,
-            musicalKey: song.musicalKey,
-            tags: song.tags,
-            sortOrder: songs.count
-        )
-        context.insert(copy)
-        for s in song.orderedSections {
-            let newSection = SongSection(
-                order: s.order,
-                typeName: s.typeName,
-                body: s.body,
-                customName: s.customName,
-                customTag: s.customTag,
-                notes: s.notes,
-                translation: s.translation
-            )
-            newSection.song = copy
-            copy.sections.append(newSection)
-        }
-        try? context.save()
-        editUndo.recordCreated(.duplicateSong, songs: [copy])
+        do {
+            let copy = try SongCopyService.duplicateSong(song, in: context, title: song.title + " " + L("副本"))
+            editUndo.recordCreated(.duplicateSong, songs: [copy])
+        } catch { NSAlert(error: error).runModal() }
     }
 
     /// v1.5: 删除歌曲 = 移到回收站（v1.5.2：支持批量）
@@ -639,17 +620,7 @@ struct SongSidebarView: View {
 
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
-            let tempFolder = SongFolder(name: "批量导出_\(filenameTimestamp())")
-            for song in list {
-                song.folder = tempFolder
-            }
-            try? context.save()
-            let result = SongExporter.exportFolder(tempFolder, to: url)
-            for song in list {
-                song.folder = nil
-            }
-            context.delete(tempFolder)
-            try? context.save()
+            let result = SongExporter.exportSelected(list, to: url)
 
             let alert = NSAlert()
             alert.messageText = result.failed.isEmpty ? L("导出完成") : L("导出部分失败")
@@ -700,123 +671,61 @@ struct SongSidebarView: View {
     // MARK: 拖拽排序（v1.7.8 Beta）
 
     /// 拖到根目录某首歌上：移到根目录，并按落点插进这一整组。
-    private func handleSongDrop(draggedIDs: [UUID], target: Song, dropY: CGFloat, targetMidY: CGFloat) {
-        applySongReorder(draggedIDs: draggedIDs, target: target, folder: nil, dropY: dropY, targetMidY: targetMidY)
+    private struct SongMove {
+        let song: Song
+        let folder: SongFolder?
+        let order: [Song]
     }
 
-    /// 拖到文件夹里某首歌上：移进该文件夹，并按落点插进这一整组。
-    private func handleSongDropInFolder(
-        draggedIDs: [UUID],
-        target: Song,
-        folder: SongFolder,
-        dropY: CGFloat,
-        targetMidY: CGFloat
-    ) {
-        applySongReorder(draggedIDs: draggedIDs, target: target, folder: folder, dropY: dropY, targetMidY: targetMidY)
-    }
-
-    /// 用目标所在的整组歌曲重排，搜索没显示出来的也留在原相对位置。只改这一组的序号。
-    private func applySongReorder(
-        draggedIDs: [UUID],
-        target: Song,
-        folder: SongFolder?,
-        dropY: CGFloat,
-        targetMidY: CGFloat
-    ) {
-        let dragged = draggedIDs.compactMap { findSong($0) }
-        guard !dragged.isEmpty else { return }
-        let siblings = siblingSongs(in: folder)
-        let siblingIDs = Set(siblings.map(\.id))
-        let incoming = dragged
-            .filter { !siblingIDs.contains($0.id) }
-            .sorted { $0.sortOrder < $1.sortOrder }
-        var orderedIDs = siblings.map(\.id)
-        for song in incoming where !orderedIDs.contains(song.id) {
-            orderedIDs.append(song.id)
+    /// 使用完整目录顺序，搜索隐藏的歌曲保留相对次序。
+    private static func makeSongMove(
+        from sourceID: UUID, to destination: SongLibraryReorder.Destination, songs: [Song], folders: [SongFolder]
+    ) -> SongMove? {
+        guard let source = songs.first(where: { $0.id == sourceID }) else { return nil }
+        let folder: SongFolder?
+        let targetID: UUID?
+        let before: Bool
+        switch destination {
+        case .song(let id, let insertsBefore):
+            guard id != sourceID, let target = songs.first(where: { $0.id == id }),
+                  target.folder?.isSystem != true else { return nil }
+            folder = target.folder
+            targetID = id
+            before = insertsBefore
+        case .folder(let id):
+            guard let target = folders.first(where: { $0.id == id && !$0.isSystem }) else { return nil }
+            folder = target
+            targetID = nil
+            before = false
         }
-        let moved = SectionDragMath.reorderedSiblingIDs(
-            orderedIDs: orderedIDs,
-            draggedIDs: dragged.map(\.id),
-            targetID: target.id,
-            dropY: dropY,
-            targetMidY: targetMidY
-        )
-        if moved == orderedIDs && incoming.isEmpty { return }
-        var seen = Set<UUID>()
-        var touched: [Song] = []
-        for song in siblings + dragged where seen.insert(song.id).inserted {
-            touched.append(song)
-        }
-        let changesFolder = dragged.contains { $0.folder?.id != folder?.id }
-        editUndo.record(changesFolder ? .moveSongToFolder : .reorderSongs, songs: touched)
-        var byID: [UUID: Song] = [:]
-        for song in siblings { byID[song.id] = song }
-        for song in dragged { byID[song.id] = song }
-        let movedIDs = Set(moved)
-        for song in dragged where movedIDs.contains(song.id) {
-            song.folder = folder
-        }
-        for (index, id) in moved.enumerated() {
-            byID[id]?.sortOrder = index
-        }
-        try? context.save()
-    }
-
-    /// 根目录或某个文件夹里的全部歌曲，不看搜索框。
-    private func siblingSongs(in folder: SongFolder?) -> [Song] {
-        if let folder {
-            return folder.orderedSongs.sorted { $0.sortOrder < $1.sortOrder }
-        }
-        return songs.filter { $0.folder == nil }.sorted { $0.sortOrder < $1.sortOrder }
-    }
-
-    /// 拖动到 folder 末尾（label）：加入该 folder + 排到末尾
-    private func handleSongDropToFolderEnd(draggedIDs: [UUID], folder: SongFolder) {
-        let dragged = draggedIDs.compactMap { findSong($0) }
-        guard !dragged.isEmpty else { return }
-        let existing = folder.orderedSongs.sorted { $0.sortOrder < $1.sortOrder }
-        var seen = Set<UUID>()
-        var touched: [Song] = []
-        for song in existing + dragged where seen.insert(song.id).inserted {
-            touched.append(song)
-        }
-        editUndo.record(.moveSongToFolder, songs: touched)
-        for song in dragged {
-            song.folder = folder
-        }
-        // 排到末尾
-        let startIndex = existing.count
-        for (i, s) in dragged.enumerated() {
-            s.sortOrder = startIndex + i
-        }
-        try? context.save()
-        normalizeSortOrder(in: folder)
-    }
-
-    /// 把某 folder 内（或根目录）的 sortOrder 重新整理为 0, 1, 2, ...
-    private func normalizeSortOrder(in folder: SongFolder?) {
-        let siblings: [Song]
-        if let f = folder {
-            siblings = f.orderedSongs.sorted { $0.sortOrder < $1.sortOrder }
+        let original = folder?.orderedSongs ?? Song.inManualOrder(songs.filter { $0.folder == nil })
+        var order = original.filter { $0.id != sourceID }
+        if let targetID {
+            guard let index = order.firstIndex(where: { $0.id == targetID }) else { return nil }
+            order.insert(source, at: before ? index : index + 1)
         } else {
-            // 拆开 complex expression（type-check 友好）
-            let rootList: [Song] = songs.filter { $0.folder == nil }
-            siblings = rootList.sorted { $0.sortOrder < $1.sortOrder }
+            order.append(source)
         }
-        for (i, s) in siblings.enumerated() {
-            s.sortOrder = i
+        guard order.map(\.id) != original.map(\.id) else { return nil }
+        return SongMove(song: source, folder: folder, order: order)
+    }
+
+    private static func applySongMove(_ move: SongMove, context: ModelContext, editUndo: SongEditUndoCenter) {
+        let changesFolder = move.song.folder?.id != move.folder?.id
+        let touched = move.order.enumerated().compactMap { index, song in
+            song.sortOrder != index || song.id == move.song.id ? song : nil
+        }
+        editUndo.record(changesFolder ? .moveSongToFolder : .reorderSongs, songs: touched)
+        if changesFolder { move.song.folder = move.folder }
+        for (index, song) in move.order.enumerated() where song.sortOrder != index {
+            song.sortOrder = index
         }
         try? context.save()
     }
 
     // v1.7.9 GT4: 列表内上移/下移（不跨文件夹，仅交换同列表内 sortOrder）
     private func moveSongUp(_ song: Song) {
-        let siblings: [Song]
-        if let f = song.folder {
-            siblings = f.orderedSongs.sorted { $0.sortOrder < $1.sortOrder }
-        } else {
-            siblings = songs.filter { $0.folder == nil }.sorted { $0.sortOrder < $1.sortOrder }
-        }
+        let siblings = song.folder?.orderedSongs ?? rootSongs
         guard let idx = siblings.firstIndex(where: { $0.id == song.id }), idx > 0 else { return }
         let prev = siblings[idx - 1]
         editUndo.record(.reorderSongs, songs: [song, prev])
@@ -827,12 +736,7 @@ struct SongSidebarView: View {
     }
 
     private func moveSongDown(_ song: Song) {
-        let siblings: [Song]
-        if let f = song.folder {
-            siblings = f.orderedSongs.sorted { $0.sortOrder < $1.sortOrder }
-        } else {
-            siblings = songs.filter { $0.folder == nil }.sorted { $0.sortOrder < $1.sortOrder }
-        }
+        let siblings = song.folder?.orderedSongs ?? rootSongs
         guard let idx = siblings.firstIndex(where: { $0.id == song.id }), idx < siblings.count - 1 else { return }
         let next = siblings[idx + 1]
         editUndo.record(.reorderSongs, songs: [song, next])
@@ -872,13 +776,10 @@ struct SongSidebarView: View {
 private struct FolderSection: View {
     @Environment(\.modelContext) private var context
     @EnvironmentObject private var editUndo: SongEditUndoCenter
+    @EnvironmentObject private var imagineSession: ImagineSession
     @Bindable var folder: SongFolder
     @Binding var selectedSongIDs: Set<UUID>
     let currentSelection: [Song]
-    /// v1.7.8 Beta: 拖到 folder label 时回调（参数：被拖入的 song ID 列表）
-    let onDropToFolder: ([UUID]) -> Void
-    /// 拖到文件夹内某首歌上：目标、被拖歌曲、落点纵坐标、行中线
-    let onDropInFolder: (Song, [UUID], CGFloat, CGFloat) -> Void
     /// v1.7.9 GT4: 上移/下移回调（列表内排序，不跨文件夹）
     let onMoveUp: (Song) -> Void
     let onMoveDown: (Song) -> Void
@@ -889,7 +790,7 @@ private struct FolderSection: View {
     /// v1.7.9 GT5: 文件夹自身的上移/下移回调（文件夹间排序，不越过根目录歌曲）
     let onFolderMoveUp: () -> Void
     let onFolderMoveDown: () -> Void
-    let reorderLine: SongReorderLineState
+    let reorder: SongLibraryReorder
 
     @State private var isExpanded: Bool = true
 
@@ -899,23 +800,17 @@ private struct FolderSection: View {
             ForEach(Array(visibleSongs.enumerated()), id: \.element.id) { index, song in
                 SongRow(
                     song: song,
-                    reorderLine: reorderLine,
+                    reorder: reorder,
                     groupID: folder.id,
                     isGroupTop: index == 0,
-                    isGroupBottom: index == visibleSongs.count - 1,
-                    onDrop: { ids, dropY, midY in
-                        onDropInFolder(song, ids, dropY, midY)
-                    }
+                    isGroupBottom: index == visibleSongs.count - 1
                 )
                     .tag(song.id)
                     .contextMenu {
-                        songContextMenu(for: song)
+                        SongMenuContent { songContextMenu(for: song) }
                     }
             }
         } label: {
-            // v1.7.9 Delta+: 用 Button 拦截单击 → 不会冒泡到外层 List(selection:)，避免 folder 被"误选中"
-            // 之前用 .onTapGesture(count: 2) 时，单击事件冒泡到 List，SwiftUI 会把 folder row 当作 selection 目标
-            // → 用户感觉"低概率单击选中了 folder"。改成 Button 后单击就 toggle 展开，selection 不会触发
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) {
                     isExpanded.toggle()
@@ -928,7 +823,7 @@ private struct FolderSection: View {
                         .appFont(12, weight: .semibold)
                         .lineLimit(1)
                     Spacer()
-                    Text("\(folder.orderedSongs.count)")
+                    Text("\(folder.songs.count)")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                         .monospacedDigit()
@@ -937,12 +832,10 @@ private struct FolderSection: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            // v1.7.8 Beta: 拖到 folder label 加入 folder（排到末尾）
-            .dropDestination(for: String.self) { items, _ in
-                let ids = items.compactMap { UUID(uuidString: $0) }
-                guard !ids.isEmpty else { return false }
-                onDropToFolder(ids)
-                return true
+            // 只禁止标题行选中，文件夹内的曲目继续参与列表选择。
+            .selectionDisabled()
+            .background {
+                SongReorderAnchor(id: folder.id, target: .folder, reorder: reorder)
             }
             // v1.7.4 Gamma: 文件夹右键菜单移到 label 内部 HStack 后，
             // 之前放在 DisclosureGroup 整体外会拦截 children 的右键事件
@@ -1013,6 +906,7 @@ private struct FolderSection: View {
             Button(L("下移"), systemImage: "arrow.down") { onMoveDown(song) }
             Divider()
             Button(L("新建段落"), systemImage: "plus.rectangle.on.rectangle") {
+                guard !ImagineRunBook.locksWholeSong(run: imagineSession.run, songID: song.id.uuidString) else { return }
                 editUndo.record(.addSection, songs: [song])
                 let next = SongSection(order: song.orderedSections.count, typeName: "Verse")
                 next.song = song
@@ -1020,6 +914,7 @@ private struct FolderSection: View {
                 song.updatedAt = Date()
                 try? context.save()
             }
+            .disabled(ImagineRunBook.locksWholeSong(run: imagineSession.run, songID: song.id.uuidString))
             Button(L("复制"), systemImage: "doc.on.doc") {
                 duplicate(song)
             }
@@ -1126,33 +1021,10 @@ private struct FolderSection: View {
     }
 
     private func duplicate(_ song: Song) {
-        let copy = Song(
-            title: song.title + " " + L("副本"),
-            artist: song.artist,
-            album: song.album,
-            languages: song.languages,
-            bpm: song.bpm,
-            musicalKey: song.musicalKey,
-            tags: song.tags,
-            sortOrder: song.folder?.songs.count ?? 0
-        )
-        context.insert(copy)
-        copy.folder = song.folder
-        editUndo.recordCreated(.duplicateSong, songs: [copy])
-        for s in song.orderedSections {
-            let newSection = SongSection(
-                order: s.order,
-                typeName: s.typeName,
-                body: s.body,
-                customName: s.customName,
-                customTag: s.customTag,
-                notes: s.notes,
-                translation: s.translation
-            )
-            newSection.song = copy
-            copy.sections.append(newSection)
-        }
-        try? context.save()
+        do {
+            let copy = try SongCopyService.duplicateSong(song, in: context, title: song.title + " " + L("副本"))
+            editUndo.recordCreated(.duplicateSong, songs: [copy])
+        } catch { NSAlert(error: error).runModal() }
     }
 
     private func exportBatch(_ list: [Song]) {
@@ -1163,13 +1035,7 @@ private struct FolderSection: View {
         panel.title = L("批量导出")
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
-            let tempFolder = SongFolder(name: "批量导出_\(filenameTimestamp())")
-            for s in list { s.folder = tempFolder }
-            try? context.save()
-            let result = SongExporter.exportFolder(tempFolder, to: url)
-            for s in list { s.folder = list.first?.folder }
-            context.delete(tempFolder)
-            try? context.save()
+            let result = SongExporter.exportSelected(list, to: url)
             let alert = NSAlert()
             alert.messageText = result.failed.isEmpty ? L("导出完成") : L("导出部分失败")
             alert.informativeText = L("成功 %d 首，失败 %d 首").localized(with: result.success, result.failed.count)
@@ -1211,7 +1077,7 @@ private struct TrashSection: View {
     @Bindable var folder: SongFolder
     @Binding var selectedSongIDs: Set<UUID>
     let currentSelection: [Song]
-    let reorderLine: SongReorderLineState
+    let reorder: SongLibraryReorder
 
     @State private var isExpanded: Bool = false
 
@@ -1219,7 +1085,7 @@ private struct TrashSection: View {
         DisclosureGroup(isExpanded: $isExpanded) {
             ForEach(folder.orderedSongs) { song in
                 // v1.7.8 Beta: 回收站里的歌曲不支持拖入（onDrop 不传，等于空回调）
-                SongRow(song: song, reorderLine: reorderLine, acceptsReorder: false, onDrop: { _, _, _ in })
+                SongRow(song: song, reorder: reorder)
                     .tag(song.id)
                     .contextMenu {
                         let isMultiSelection = currentSelection.count > 1 && currentSelection.contains(where: { $0.id == song.id })
@@ -1260,7 +1126,6 @@ private struct TrashSection: View {
                     }
             }
         } label: {
-            // v1.7.9 Delta+: 同 FolderSection，用 Button 拦截单击避免被外层 List selection 误选
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) {
                     isExpanded.toggle()
@@ -1273,7 +1138,7 @@ private struct TrashSection: View {
                         .appFont(12, weight: .semibold)
                         .foregroundStyle(.red)
                     Spacer()
-                    Text("\(folder.orderedSongs.count)")
+                    Text("\(folder.songs.count)")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                         .monospacedDigit()
@@ -1282,6 +1147,10 @@ private struct TrashSection: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .selectionDisabled()
+            .background {
+                SongReorderAnchor(id: folder.id, target: .blocked, reorder: reorder)
+            }
         }
         .help(L("单击展开/折叠回收站"))
     }
@@ -1293,26 +1162,26 @@ enum SongSortMode: Hashable {
 
 private struct SongRow: View {
     let song: Song
-    @ObservedObject var reorderLine: SongReorderLineState
-    /// 根目录或某个文件夹。同一栏的缝才合并成一条线。
-    var groupID: UUID = UUID()
-    var isGroupTop: Bool = false
-    var isGroupBottom: Bool = false
-    /// 回收站不接受重排，也不画落点横线。
-    var acceptsReorder: Bool = true
-    /// 被拖歌曲、落点纵坐标、分界。顶头和垫底分界更宽，其余在中线。
-    let onDrop: ([UUID], CGFloat, CGFloat) -> Void
+    let reorder: SongLibraryReorder
+    var groupID: UUID?
+    var isGroupTop = false
+    var isGroupBottom = false
 
-    @State private var rowHeight: CGFloat = 1
-
-    private var showsLine: Bool {
-        let sides = SectionDragMath.reorderLineSides(for: ReorderDragCenter.shared.subject)
-        return acceptsReorder && sides.songLibrary && reorderLine.claim?.rowID == song.id
+    var body: some View {
+        let lifted = reorder.hides(song.id)
+        SongRowLabel(song: song)
+            .opacity(lifted ? 0 : 1)
+            .accessibilityHidden(lifted)
+            .animation(nil, value: lifted)
+            .background {
+                let target = groupID.map { SongLibraryReorder.RowTarget.song(group: $0, first: isGroupTop, last: isGroupBottom) }
+                SongReorderAnchor(id: song.id, target: target ?? .trashSong, reorder: reorder)
+            }
     }
+}
 
-    private var lineOnTop: Bool {
-        reorderLine.claim?.insertsBefore == true
-    }
+private struct SongRowLabel: View {
+    let song: Song
 
     var body: some View {
         HStack(spacing: 10) {
@@ -1338,7 +1207,7 @@ private struct SongRow: View {
                             .lineLimit(1)
                     }
                     Text("·")
-                    Text("\(song.orderedSections.count) \(L("段"))")
+                    Text("\(song.sections.count) \(L("段"))")
                     if let bpm = song.bpm {
                         Text("·")
                         Text("\(bpm) BPM")
@@ -1350,309 +1219,456 @@ private struct SongRow: View {
             Spacer()
         }
         .padding(.vertical, 2)
-        .background(
-            GeometryReader { geo in
-                Color.clear
-                    .onAppear { rowHeight = max(geo.size.height, 1) }
-                    .onChange(of: geo.size.height) { _, height in
-                        rowHeight = max(height, 1)
-                    }
-            }
-        )
-        .background {
-            if acceptsReorder {
-                SongReorderEdgeTracker(
-                    rowID: song.id,
-                    groupID: groupID,
-                    isGroupTop: isGroupTop,
-                    isGroupBottom: isGroupBottom,
-                    lineState: reorderLine
-                )
-                .allowsHitTesting(false)
-            }
-        }
-        .overlay(alignment: lineOnTop ? .top : .bottom) {
-            if showsLine {
-                Rectangle()
-                    .fill(Color.accentColor)
-                    .frame(height: 2.5)
-                    .padding(.horizontal, 4)
-                    .allowsHitTesting(false)
-            }
-        }
-        .draggable(song.id.uuidString) {
-            HStack(spacing: 6) {
-                Image(systemName: "music.note")
-                    .foregroundStyle(.tint)
-                Text(song.title.isEmpty ? L("未命名") : song.title)
-                    .lineLimit(1)
-            }
-            .padding(8)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
-        }
-        .dropDestination(for: String.self) { items, location in
-            let dropY = location.y
-            let split = SectionDragMath.reorderSplitY(
-                rowHeight: max(rowHeight, 1),
-                isGroupTop: isGroupTop,
-                isGroupBottom: isGroupBottom
-            )
-            let ids = items.compactMap { UUID(uuidString: $0) }
-            guard !ids.isEmpty else { return false }
-            guard acceptsReorder else { return true }
-            onDrop(ids, dropY, split)
-            return true
-        }
-        .onDisappear {
-            reorderLine.unregister(rowID: song.id)
-        }
     }
 }
 
-/// 同一栏里相邻两首只画一条缝。拖动时同时看所有歌曲行，不能只看当前悬停的那一行。
-private final class SongReorderLineState: ObservableObject {
-    struct Claim: Equatable {
-        var rowID: UUID
-        var insertsBefore: Bool
+private struct SongReorderOverlay: View {
+    let reorder: SongLibraryReorder
+    let songs: [Song]
+    let selection: Set<UUID>
+
+    var body: some View {
+        Color.clear.overlay(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                ForEach(reorder.settlingRows) { row in
+                    if let song = songs.first(where: { $0.id == row.id }) {
+                        card(song, rect: row.rect, lift: row.lift)
+                            .opacity(row.visible ? 1 : 0)
+                            .transition(.identity)
+                    }
+                }
+                if let state = reorder.presentation, let song = songs.first(where: { $0.id == state.id }) {
+                    if let hit = state.hit {
+                        let rect = hit.rect
+                        if case .folder = hit.destination {
+                            RoundedRectangle(cornerRadius: 6)
+                                .strokeBorder(Color.accentColor, lineWidth: 2)
+                                .frame(width: rect.width, height: rect.height)
+                                .offset(x: rect.minX, y: rect.minY)
+                                .zIndex(1)
+                        } else {
+                            Capsule()
+                                .fill(Color.accentColor)
+                                .overlay {
+                                    Capsule().strokeBorder(Color(nsColor: .controlBackgroundColor), lineWidth: 0.5)
+                                }
+                                .frame(width: rect.width, height: rect.height)
+                                .offset(x: rect.minX, y: rect.minY)
+                                .zIndex(1)
+                        }
+                    }
+                    card(song, rect: state.floatingRow, lift: 1)
+                        .transition(.identity)
+                }
+            }
+        }
+        .clipped()
     }
 
-    private final class RowAnchor {
+    private func card(_ song: Song, rect: CGRect, lift: Double) -> some View {
+        let selected = selection.contains(song.id)
+        let background: Color = selected ? .accentColor : Color(nsColor: .controlBackgroundColor).opacity(lift)
+        return SongRowLabel(song: song)
+            .padding(.horizontal, 8)
+            .frame(width: rect.width + 16, height: rect.height)
+            .foregroundStyle(selected ? Color.white : .primary)
+            .background(background, in: RoundedRectangle(cornerRadius: 8))
+            .shadow(color: .black.opacity(0.2 * lift), radius: 5, y: 3)
+            .offset(x: rect.minX - 8, y: rect.minY)
+    }
+}
+
+@Observable
+private final class SongLibraryReorder {
+    enum Destination: Equatable {
+        case song(UUID, before: Bool)
+        case folder(UUID)
+    }
+
+    enum RowTarget: Equatable {
+        case song(group: UUID, first: Bool, last: Bool)
+        case trashSong
+        case folder
+        case blocked
+
+        var isDraggable: Bool {
+            switch self {
+            case .song, .trashSong: return true
+            case .folder, .blocked: return false
+            }
+        }
+    }
+
+    struct Hit: Equatable {
+        let destination: Destination
+        let rect: CGRect
+    }
+
+    struct Presentation: Equatable {
+        let id: UUID
+        let floatingRow: CGRect
+        let hit: Hit?
+    }
+
+    struct SettlingRow: Identifiable {
+        let id: UUID
+        var rect: CGRect
+        var visible = true
+        var lift: Double = 0
+    }
+
+    private final class Anchor {
         weak var view: NSView?
-        var groupID: UUID
-        var isGroupTop: Bool
-        var isGroupBottom: Bool
-        init(view: NSView, groupID: UUID, isGroupTop: Bool, isGroupBottom: Bool) {
+        let target: RowTarget
+
+        init(view: NSView, target: RowTarget) {
             self.view = view
-            self.groupID = groupID
-            self.isGroupTop = isGroupTop
-            self.isGroupBottom = isGroupBottom
+            self.target = target
         }
     }
 
-    @Published private(set) var claim: Claim?
-    private var anchors: [UUID: RowAnchor] = [:]
-    private var rows: [UUID: SectionDragMath.SongReorderLineSpan] = [:]
-    private var pointerY: CGFloat?
-    private var monitor: Any?
-    private var timer: Timer?
-    /// 按下时指针是否在某一行的屏幕矩形里（含左右）。只记这一下，拖出侧栏后仍算拖歌曲。
-    private var dragBeganInSongRow = false
-    /// 按下时拖放剪贴板的代数。没变过的内容是上一次留下的，不能当成这次在拖歌曲。
-    private var dragPasteboardChangeCount = 0
+    private(set) var sourceID: UUID?
+    private(set) var presentation: Presentation?
+    private(set) var settlingRows: [SettlingRow] = []
+    @ObservationIgnored private weak var viewport: NSView?
+    @ObservationIgnored private weak var scrollView: NSScrollView?
+    @ObservationIgnored private var anchors: [UUID: Anchor] = [:]
+    @ObservationIgnored private var monitor: Any?
+    @ObservationIgnored private var windowObserver: NSObjectProtocol?
+    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var press: (id: UUID, point: CGPoint)?
+    @ObservationIgnored private var pointer: CGPoint?
+    @ObservationIgnored private var sourceFrame: CGRect = .zero
+    @ObservationIgnored private var grabOffset: CGSize = .zero
+    @ObservationIgnored private var consumesMouseUp = false
+    @ObservationIgnored private var lastDestination: Destination?
+    @ObservationIgnored private var lastDestinationAllowed = false
+    @ObservationIgnored private var settlingToken: UUID?
+    @ObservationIgnored private var onSelect: (UUID) -> Void = { _ in }
+    @ObservationIgnored private var allowsDrop: (UUID, Destination) -> Bool = { _, _ in false }
+    @ObservationIgnored private var onDrop: (UUID, Destination) -> Void = { _, _ in }
 
-    func register(rowID: UUID, view: NSView, groupID: UUID, isGroupTop: Bool, isGroupBottom: Bool) {
-        if let anchor = anchors[rowID] {
-            anchor.view = view
-            anchor.groupID = groupID
-            anchor.isGroupTop = isGroupTop
-            anchor.isGroupBottom = isGroupBottom
-        } else {
-            anchors[rowID] = RowAnchor(
-                view: view,
-                groupID: groupID,
-                isGroupTop: isGroupTop,
-                isGroupBottom: isGroupBottom
-            )
-        }
-        ensureMonitor()
+    func configure(
+        viewport: NSView,
+        onSelect: @escaping (UUID) -> Void,
+        allowsDrop: @escaping (UUID, Destination) -> Bool,
+        onDrop: @escaping (UUID, Destination) -> Void
+    ) {
+        self.viewport = viewport
+        self.onSelect = onSelect
+        self.allowsDrop = allowsDrop
+        self.onDrop = onDrop
+        lastDestination = nil
     }
 
-    func unregister(rowID: UUID) {
-        anchors.removeValue(forKey: rowID)
-        rows.removeValue(forKey: rowID)
-        guard pointerY != nil else { return }
-        DispatchQueue.main.async { [weak self] in
-            self?.publish()
-        }
+    func register(id: UUID, view: NSView, target: RowTarget) {
+        if let current = anchors[id], current.view === view, current.target == target { return }
+        anchors[id] = Anchor(view: view, target: target)
     }
 
-    private func ensureMonitor() {
+    func unregister(id: UUID, view: NSView) {
+        if anchors[id]?.view === view { anchors[id] = nil }
+    }
+
+    func hides(_ id: UUID) -> Bool {
+        sourceID == id || settlingRows.contains { $0.id == id }
+    }
+
+    func start() {
         guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown]) { [weak self] event in
             guard let self else { return event }
-            switch event.type {
-            case .leftMouseDown:
-                self.noteMouseDown()
-            case .leftMouseUp:
-                self.noteMouseUp()
-            default:
-                self.noteMouseDragged()
-            }
-            return event
+            return self.handle(event)
+        }
+        windowObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification, object: nil, queue: nil
+        ) { [weak self] notification in
+            guard let self, notification.object as? NSWindow === self.viewport?.window else { return }
+            self.clearDrag()
+            self.clearSettlement()
         }
     }
 
-    private func noteMouseDown() {
-        dragBeganInSongRow = pointerInsideSongRow(NSEvent.mouseLocation)
-        dragPasteboardChangeCount = NSPasteboard(name: .drag).changeCount
-    }
-
-    private func noteMouseUp() {
-        if ReorderDragCenter.shared.subject == .song {
-            ReorderDragCenter.shared.setSubject(.none)
-        }
-        endDrag()
-        dragBeganInSongRow = false
-    }
-
-    /// 任意一次按下拖动都不画曲目库横条。只有判定结果是歌曲时才采样。
-    private func noteMouseDragged() {
-        let subject = currentDragSubject()
-        let sides = SectionDragMath.reorderLineSides(for: subject)
-        guard sides.songLibrary else {
-            if ReorderDragCenter.shared.subject == .song {
-                ReorderDragCenter.shared.setSubject(.none)
-            }
-            if timer != nil || claim != nil || pointerY != nil {
-                endDrag()
-            }
-            return
-        }
-        ReorderDragCenter.shared.setSubject(.song)
-        startDragging()
-    }
-
-    private func currentDragSubject() -> SectionDragMath.ReorderDragSubject {
-        let pasteboard = NSPasteboard(name: .drag)
-        let fresh = pasteboard.changeCount != dragPasteboardChangeCount
-        let types = (pasteboard.types ?? []).map(\.rawValue)
-        var strings: [String] = []
-        if let text = pasteboard.string(forType: .string) {
-            strings.append(text)
-        }
-        let utf8 = NSPasteboard.PasteboardType("public.utf8-plain-text")
-        if let text = pasteboard.string(forType: utf8), !strings.contains(text) {
-            strings.append(text)
-        }
-        return SectionDragMath.reorderDragSubject(
-            pointerBeganInsideSongRow: dragBeganInSongRow,
-            pasteboardTypeIDs: types,
-            pasteboardStrings: strings,
-            pasteboardChangeIsFresh: fresh
-        )
-    }
-
-    /// 整行矩形，含左右。宽或高不像歌曲行的视图不当成歌曲行，避免整窗误判。
-    private func pointerInsideSongRow(_ screenPoint: NSPoint) -> Bool {
-        for anchor in anchors.values {
-            guard let view = anchor.view, let window = view.window else { continue }
-            let onScreen = window.convertToScreen(view.convert(view.bounds, to: nil))
-            guard onScreen.width > 1, onScreen.width < 500,
-                  onScreen.height > 1, onScreen.height < 600 else { continue }
-            if onScreen.contains(screenPoint) { return true }
-        }
-        return false
-    }
-
-    private func startDragging() {
-        if timer == nil {
-            let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
-                self?.sample()
-            }
-            let tracking = RunLoop.Mode(rawValue: "NSEventTrackingRunLoopMode")
-            RunLoop.main.add(timer, forMode: .common)
-            RunLoop.main.add(timer, forMode: tracking)
-            self.timer = timer
-        }
-        sample()
-    }
-
-    private func endDrag() {
-        timer?.invalidate()
-        timer = nil
-        pointerY = nil
-        publish()
-    }
-
-    /// 屏幕坐标原点在左下，这里改成从上往下，好和相邻行比哪一条缝更近。
-    private func sample() {
-        let down = NSEvent.pressedMouseButtons & (1 << 0) != 0
-        guard down else {
-            endDrag()
-            return
-        }
-        var spans: [UUID: SectionDragMath.SongReorderLineSpan] = [:]
-        for (id, anchor) in anchors {
-            guard let view = anchor.view, let window = view.window else { continue }
-            let onScreen = window.convertToScreen(view.convert(view.bounds, to: nil))
-            guard onScreen.height > 0 else { continue }
-            spans[id] = SectionDragMath.SongReorderLineSpan(
-                id: id,
-                minY: -onScreen.maxY,
-                height: onScreen.height,
-                groupID: anchor.groupID,
-                isGroupTop: anchor.isGroupTop,
-                isGroupBottom: anchor.isGroupBottom
-            )
-        }
-        rows = spans
-        pointerY = -NSEvent.mouseLocation.y
-        publish()
-    }
-
-    private func publish() {
-        let sides = SectionDragMath.reorderLineSides(for: ReorderDragCenter.shared.subject)
-        let next: Claim?
-        if sides.songLibrary, let pointerY {
-            let winner = SectionDragMath.exclusiveReorderClaim(
-                pointerY: pointerY,
-                rows: Array(rows.values)
-            )
-            next = winner.map { Claim(rowID: $0.id, insertsBefore: $0.insertsBefore) }
-        } else {
-            next = nil
-        }
-        if claim != next {
-            claim = next
-        }
+    func stop() {
+        clearDrag()
+        clearSettlement()
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        if let windowObserver { NotificationCenter.default.removeObserver(windowObserver) }
+        monitor = nil
+        windowObserver = nil
     }
 
     deinit {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        if let windowObserver { NotificationCenter.default.removeObserver(windowObserver) }
         timer?.invalidate()
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
+    }
+
+    private func handle(_ event: NSEvent) -> NSEvent? {
+        guard let viewport, let window = viewport.window, event.window === window else { return event }
+        let point = event.locationInWindow
+        switch event.type {
+        case .leftMouseDown:
+            clearDrag()
+            clearSettlement()
+            consumesMouseUp = false
+            guard ReorderDragCenter.shared.subject == .none,
+                  event.modifierFlags.intersection([.shift, .command]).isEmpty,
+                  viewport.convert(viewport.bounds, to: nil).contains(point),
+                  let id = anchors.first(where: { id, anchor in
+                      guard anchor.target.isDraggable, let view = anchor.view, let frame = rowFrame(id),
+                            let clip = view.enclosingScrollView?.contentView else { return false }
+                      return frame.intersection(clip.convert(clip.bounds, to: nil)).contains(point)
+                  })?.key else { return event }
+            // List 会在按下时进入自己的跟踪循环。先区分普通单击和整行拖动。
+            press = (id, point)
+            return nil
+        case .leftMouseDragged:
+            if sourceID == nil {
+                guard !consumesMouseUp, let press else { return event }
+                let start = press.point
+                guard let frame = rowFrame(press.id),
+                      ReorderDragCenter.shared.subject == .none,
+                      SectionDragMath.sectionGestureIntent(
+                          button: .primary, translationX: point.x - start.x,
+                          translationY: point.y - start.y, ended: false
+                      ) == .reorder else { return nil }
+                sourceFrame = frame
+                grabOffset = CGSize(width: start.x - frame.minX, height: frame.maxY - start.y)
+                scrollView = anchors[press.id]?.view?.enclosingScrollView
+                consumesMouseUp = true
+                sourceID = press.id
+                ReorderDragCenter.shared.setSubject(.song)
+            }
+            pointer = point
+            refresh(at: point)
+            updateTimer()
+            return nil
+        case .leftMouseUp:
+            let click = press
+            press = nil
+            guard consumesMouseUp else {
+                guard let click else { return event }
+                if rowFrame(click.id)?.contains(point) == true {
+                    let document = anchors[click.id]?.view?.enclosingScrollView?.documentView
+                    if !window.makeFirstResponder(document) { window.makeFirstResponder(nil) }
+                    onSelect(click.id)
+                }
+                return nil
+            }
+            consumesMouseUp = false
+            if let id = sourceID, let hit = hit(at: point), allowsDrop(id, hit.destination) {
+                settleDrop(id: id, hit: hit)
+            } else {
+                settleBack()
+            }
+            return nil
+        case .keyDown where event.keyCode == 53 && sourceID != nil:
+            settleBack()
+            return nil
+        default:
+            break
+        }
+        return event
+    }
+
+    private func rowFrame(_ id: UUID) -> CGRect? {
+        guard let window = viewport?.window, let view = anchors[id]?.view,
+              view.window === window, !view.isHiddenOrHasHiddenAncestor,
+              view.bounds.width > 1, view.bounds.height > 1 else { return nil }
+        return view.convert(view.bounds, to: nil)
+    }
+
+    private var scrollBounds: CGRect? {
+        guard let viewport, let clip = scrollView?.contentView else { return nil }
+        return viewport.convert(viewport.bounds, to: nil).intersection(clip.convert(clip.bounds, to: nil))
+    }
+
+    private func relativeFrame(_ frame: CGRect, in bounds: CGRect) -> CGRect {
+        CGRect(x: frame.minX - bounds.minX, y: bounds.maxY - frame.maxY,
+               width: frame.width, height: frame.height)
+    }
+
+    /// List 在换序后立即应用目标位置。过渡期间使用释放前的行位置，布局完成后再移动到新位置。
+    private func settleDrop(id: UUID, hit: Hit) {
+        guard let viewport, let clip = scrollBounds else {
+            clearDrag()
+            return
+        }
+        let bounds = viewport.convert(viewport.bounds, to: nil)
+        let rows: [SettlingRow] = anchors.compactMap { id, anchor in
+            guard anchor.target.isDraggable, let frame = rowFrame(id), frame.intersects(clip) else { return nil }
+            let start = presentation.flatMap { $0.id == id ? $0.floatingRow : nil } ?? relativeFrame(frame, in: bounds)
+            return SettlingRow(id: id, rect: start)
+        }
+        settle(rows) { onDrop(id, hit.destination) }
+    }
+
+    private func settleBack() {
+        guard let state = presentation else {
+            clearDrag()
+            return
+        }
+        settle([SettlingRow(id: state.id, rect: state.floatingRow, lift: 1)])
+    }
+
+    private func settle(_ rows: [SettlingRow], applyOrder: () -> Void = {}) {
+        let token = UUID()
+        settlingToken = token
+        settlingRows = rows
+        clearDrag()
+        applyOrder()
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
+            guard let self, self.settlingToken == token, let viewport = self.viewport else { return }
+            viewport.window?.contentView?.layoutSubtreeIfNeeded()
+            let bounds = viewport.convert(viewport.bounds, to: nil)
+            let finalRows = self.settlingRows.map { row in
+                guard let frame = self.rowFrame(row.id), frame.intersects(bounds) else {
+                    return SettlingRow(id: row.id, rect: row.rect, visible: false)
+                }
+                return SettlingRow(id: row.id, rect: self.relativeFrame(frame, in: bounds))
+            }
+            withAnimation(SongEditUndoCenter.sectionReorderAnimation, completionCriteria: .removed) {
+                self.settlingRows = finalRows
+            } completion: { [weak self] in
+                guard self?.settlingToken == token else { return }
+                self?.clearSettlement()
+            }
+        }
+    }
+
+    private func clearSettlement() {
+        settlingToken = nil
+        if !settlingRows.isEmpty { settlingRows = [] }
+    }
+
+    /// 判定线和松手都取这里的落点，使用窗口坐标和实际行间距。
+    private func hit(at point: CGPoint) -> Hit? {
+        guard let bounds = scrollBounds, bounds.contains(point) else { return nil }
+        var frames: [UUID: CGRect] = [:]
+        var spans: [SectionDragMath.SongReorderLineSpan] = []
+        for (id, anchor) in anchors {
+            guard let frame = rowFrame(id), frame.intersects(bounds) else { continue }
+            switch anchor.target {
+            case .song(let group, let first, let last):
+                frames[id] = frame
+                spans.append(.init(id: id, minY: -frame.maxY, height: frame.height,
+                                   groupID: group, isGroupTop: first, isGroupBottom: last))
+            case .folder:
+                if (frame.minY...frame.maxY).contains(point.y) {
+                    return Hit(destination: .folder(id), rect: frame.insetBy(dx: -4, dy: -2))
+                }
+            case .trashSong, .blocked:
+                if (frame.minY...frame.maxY).contains(point.y) { return nil }
+            }
+        }
+        guard let claim = SectionDragMath.exclusiveReorderClaim(pointerY: -point.y, rows: spans),
+              let frame = frames[claim.id],
+              let span = spans.first(where: { $0.id == claim.id }) else { return nil }
+        let lineY: CGFloat
+        if claim.insertsBefore {
+            lineY = frame.maxY
+        } else if let next = spans.filter({ $0.groupID == span.groupID && $0.minY > span.minY }).min(by: { $0.minY < $1.minY }) {
+            lineY = (frame.minY - next.minY) / 2
+        } else {
+            lineY = frame.minY
+        }
+        guard (bounds.minY...bounds.maxY).contains(lineY) else { return nil }
+        return Hit(destination: .song(claim.id, before: claim.insertsBefore),
+                   rect: CGRect(x: frame.minX, y: lineY - 1.25, width: frame.width, height: 2.5))
+    }
+
+    private func refresh(at point: CGPoint) {
+        guard let id = sourceID, let viewport else { return }
+        let bounds = viewport.convert(viewport.bounds, to: nil)
+        let candidate = hit(at: point)
+        if candidate?.destination != lastDestination {
+            lastDestination = candidate?.destination
+            lastDestinationAllowed = candidate.map { allowsDrop(id, $0.destination) } ?? false
+        }
+        let line = lastDestinationAllowed ? candidate.map {
+            Hit(destination: $0.destination, rect: relativeFrame($0.rect, in: bounds))
+        } : nil
+        let floatingRow = CGRect(x: point.x - grabOffset.width - bounds.minX,
+                                 y: bounds.maxY - point.y - grabOffset.height,
+                                 width: sourceFrame.width, height: sourceFrame.height)
+        let next = Presentation(id: id, floatingRow: floatingRow, hit: line)
+        if presentation != next { presentation = next }
+    }
+
+    private var scrollSpeed: CGFloat {
+        guard let pointer, let bounds = scrollBounds else { return 0 }
+        return SectionDragMath.sectionAutoScrollSpeed(pointer: pointer, viewport: bounds)
+    }
+
+    private func updateTimer() {
+        guard scrollSpeed != 0 else {
+            stopTimer()
+            return
+        }
+        if timer == nil {
+            timer = SectionDragMath.scheduleAutoScrollTimer(interval: 1 / 60) { [weak self] in self?.tick() }
+        }
+    }
+
+    private func tick() {
+        guard let scrollView, let pointer else { stopTimer(); return }
+        let clip = scrollView.contentView
+        let delta = scrollSpeed / 60 * (clip.isFlipped ? 1 : -1)
+        let next = clip.constrainBoundsRect(clip.bounds.offsetBy(dx: 0, dy: delta))
+        if next.origin != clip.bounds.origin {
+            clip.scroll(to: next.origin)
+            scrollView.reflectScrolledClipView(clip)
+        }
+        refresh(at: pointer)
+        updateTimer()
+    }
+
+    private func stopTimer() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func clearDrag() {
+        stopTimer()
+        press = nil
+        pointer = nil
+        scrollView = nil
+        lastDestination = nil
+        presentation = nil
+        if sourceID != nil {
+            sourceID = nil
+            ReorderDragCenter.shared.setSubject(.none)
         }
     }
 }
 
-/// 拖动还没松手时登记这一行的位置。落点由全部歌曲行一起算，不能只看悬停的那一行。
-private struct SongReorderEdgeTracker: NSViewRepresentable {
-    var rowID: UUID
-    var groupID: UUID
-    var isGroupTop: Bool
-    var isGroupBottom: Bool
-    var lineState: SongReorderLineState
+/// AppKit 挂点给出实际行宽、行间距和滚动裁剪后的窗口坐标。
+private struct SongReorderAnchor: NSViewRepresentable {
+    let configure: (NSView) -> Void
+    var unregister: ((NSView) -> Void)?
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        context.coordinator.sync(view, from: self)
-        return view
+    init(configure: @escaping (NSView) -> Void) {
+        self.configure = configure
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {
-        context.coordinator.sync(nsView, from: self)
+    init(id: UUID, target: SongLibraryReorder.RowTarget, reorder: SongLibraryReorder) {
+        configure = { [weak reorder] view in reorder?.register(id: id, view: view, target: target) }
+        unregister = { [weak reorder] view in reorder?.unregister(id: id, view: view) }
     }
 
-    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
-        coordinator.lineState?.unregister(rowID: coordinator.rowID)
+    func makeNSView(context: Context) -> AnchorView { AnchorView() }
+
+    func updateNSView(_ view: AnchorView, context: Context) {
+        view.unregister = unregister
+        configure(view)
     }
 
-    final class Coordinator {
-        var rowID = UUID()
-        var lineState: SongReorderLineState?
+    static func dismantleNSView(_ view: AnchorView, coordinator: ()) { view.unregister?(view) }
 
-        func sync(_ view: NSView, from tracker: SongReorderEdgeTracker) {
-            rowID = tracker.rowID
-            lineState = tracker.lineState
-            tracker.lineState.register(
-                rowID: tracker.rowID,
-                view: view,
-                groupID: tracker.groupID,
-                isGroupTop: tracker.isGroupTop,
-                isGroupBottom: tracker.isGroupBottom
-            )
-        }
+    final class AnchorView: NSView {
+        var unregister: ((NSView) -> Void)?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }

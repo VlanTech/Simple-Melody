@@ -55,7 +55,7 @@ struct SkillExportView: View {
                         skillId: "smelody-music-create",
                         description: L("把 .smelody.txt → 作曲 AI 输入（SUNO / Udio）"),
                         triggerWords: L("\"做曲炼成\" / \"准备 SUNO 提示词\" / \"整理歌词给 AI 作曲\""),
-                        output: L("曲炼成：AI 输出两段式（歌词 + 作曲建议）")
+                        output: L("曲炼成：分别整理歌词、风格、排除项和逐段编曲")
                     )
                     // 完整工作流
                     workflowSection
@@ -148,7 +148,7 @@ struct SkillExportView: View {
             Text(L("词炼成是把创作需求转化为可导入 Simple Melody 的 .smelody.txt 歌词文件。"))
                 .appFont(12)
                 .foregroundStyle(.primary)
-            Text(L("曲炼成是把 .smelody.txt 提炼为作曲 AI（SUNO / Udio 等）可直接使用的两段式文件。"))
+            Text(L("曲炼成保留原词，分别整理 Suno Lyrics、Style、Exclude 和逐段编曲说明。"))
                 .appFont(12)
                 .foregroundStyle(.primary)
         }
@@ -249,15 +249,15 @@ struct SkillExportView: View {
             VStack(alignment: .leading, spacing: 8) {
                 workflowStep(num: "1", title: L("第一步：做词炼成"), body: L("描述歌曲主题、风格、参考等"))
                 workflowStep(num: "2", title: L("第二步：做曲炼成"), body: L("把 .smelody.txt 歌词文件发给 AI Agent"))
-                workflowStep(num: "3", title: L("第三步：交给 AI Agent 作曲"), body: L("把创作需求发给 AI Agent（如有 SUNO/Udio 工具）"))
+                workflowStep(num: "3", title: L("第三步：生成并试听"), body: L("按 Suno 字段填写；Agent 生成须明确请求并有可用工具"))
             }
             // 接力步骤
             VStack(alignment: .leading, spacing: 4) {
                 workflowSubStep(L("把完整歌词文件保存为 .smelody.txt"))
                 workflowSubStep(L("在 Simple Melody 中导入"))
-                workflowSubStep(L("AI 提炼出两段式输出文件"))
-                workflowSubStep(L("上半部分歌词粘贴到 SUNO / Udio 的 Lyrics 输入框"))
-                workflowSubStep(L("下半部分作曲建议作为 Style prompt 的一部分"))
+                workflowSubStep(L("AI 分别整理 Suno Lyrics、Style、Exclude 和编曲说明"))
+                workflowSubStep(L("仅将 Suno Lyrics 内容粘贴到 Lyrics 输入框"))
+                workflowSubStep(L("Style 和 Exclude 分开填写，编曲说明留作创作参考"))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -3,7 +3,16 @@ import CoreGraphics
 import AppKit
 import CoreText
 
-@main
+#if SMELODY_XCTEST
+import XCTest
+#endif
+private final class RegressionCredentialVault: LLMCredentialVault, @unchecked Sendable {
+    var value: String?
+    func read() throws -> String? { value }
+    func write(_ value: String) throws { self.value = value }
+    func remove() throws { value = nil }
+}
+
 enum SectionDragMathTests {
     static func main() {
         var failed = 0
@@ -501,131 +510,6 @@ enum SectionDragMathTests {
         expect(abs(middleSplit - 45) < 0.001, "a middle song still splits at the midpoint")
         expect(abs(onlySplit - 45) < 0.001, "a column with one song still splits at the midpoint")
 
-        // 自动滚动边缘用窗口坐标，原点在左下。
-
-        let scroll = CGRect(x: 100, y: 200, width: 300, height: 400)
-        expect(
-            SectionDragMath.isInTopAutoScrollEdge(
-                mouseInWindow: CGPoint(x: 250, y: 590),
-                scrollViewInWindow: scroll,
-                threshold: 50
-            ),
-            "mouse 10pt from top, inside x → auto-scroll"
-        )
-        expect(
-            SectionDragMath.isInTopAutoScrollEdge(
-                mouseInWindow: CGPoint(x: 250, y: 600),
-                scrollViewInWindow: scroll,
-                threshold: 50
-            ),
-            "mouse exactly on top edge → auto-scroll"
-        )
-        expect(
-            !SectionDragMath.isInTopAutoScrollEdge(
-                mouseInWindow: CGPoint(x: 250, y: 550),
-                scrollViewInWindow: scroll,
-                threshold: 50
-            ),
-            "mouse 50pt from top is outside the half-open threshold"
-        )
-        expect(
-            !SectionDragMath.isInTopAutoScrollEdge(
-                mouseInWindow: CGPoint(x: 250, y: 300),
-                scrollViewInWindow: scroll,
-                threshold: 50
-            ),
-            "mouse in the middle of the scroll view → no auto-scroll"
-        )
-        expect(
-            !SectionDragMath.isInTopAutoScrollEdge(
-                mouseInWindow: CGPoint(x: 50, y: 590),
-                scrollViewInWindow: scroll,
-                threshold: 50
-            ),
-            "mouse left of scroll view → no auto-scroll"
-        )
-        expect(
-            !SectionDragMath.isInTopAutoScrollEdge(
-                mouseInWindow: CGPoint(x: 250, y: 150),
-                scrollViewInWindow: scroll,
-                threshold: 50
-            ),
-            "mouse below scroll view → no auto-scroll"
-        )
-        expect(
-            !SectionDragMath.isInTopAutoScrollEdge(
-                mouseInWindow: CGPoint(x: 250, y: 590),
-                scrollViewInWindow: .zero,
-                threshold: 50
-            ),
-            "zero scroll frame → no auto-scroll"
-        )
-
-        expectEqual(
-            SectionDragMath.nextScrollOriginY(
-                currentY: 80, isFlipped: true, delta: 32,
-                documentHeight: 1000, clipHeight: 400
-            ),
-            48,
-            "flipped clip view scrolls up by decreasing y"
-        )
-        expectEqual(
-            SectionDragMath.nextScrollOriginY(
-                currentY: 10, isFlipped: true, delta: 32,
-                documentHeight: 1000, clipHeight: 400
-            ),
-            0,
-            "flipped clip view clamps at 0"
-        )
-        expectEqual(
-            SectionDragMath.nextScrollOriginY(
-                currentY: 100, isFlipped: false, delta: 32,
-                documentHeight: 1000, clipHeight: 400
-            ),
-            132,
-            "unflipped clip view scrolls up by increasing y"
-        )
-        expectEqual(
-            SectionDragMath.nextScrollOriginY(
-                currentY: 580, isFlipped: false, delta: 32,
-                documentHeight: 1000, clipHeight: 400
-            ),
-            600,
-            "unflipped clip view clamps at documentHeight-clipHeight"
-        )
-
-        expectEqual(SectionDragMath.previousSectionIndex(currentIndex: 3), 2, "previous index from 3")
-        expect(SectionDragMath.previousSectionIndex(currentIndex: 0) == nil, "previous index at 0 is nil")
-        expect(SectionDragMath.previousSectionIndex(currentIndex: -1) == nil, "previous index negative is nil")
-
-        // 在拖动事件当帧滚动，不能只靠定时器。
-
-        expectEqual(
-            SectionDragMath.commandForDragEvent(kind: .leftMouseDragged, inTopEdge: true),
-            .scrollNowAndEnsureTimer,
-            "dragged in top edge → scroll immediately and keep timer"
-        )
-        expectEqual(
-            SectionDragMath.commandForDragEvent(kind: .leftMouseDragged, inTopEdge: false),
-            .stopTimer,
-            "dragged outside top edge → stop timer"
-        )
-        expectEqual(
-            SectionDragMath.commandForDragEvent(kind: .leftMouseUp, inTopEdge: true),
-            .stopTimer,
-            "mouse up stops auto-scroll even if still in the top edge"
-        )
-        expectEqual(
-            SectionDragMath.commandForDragEvent(kind: .leftMouseUp, inTopEdge: false),
-            .stopTimer,
-            "mouse up stops auto-scroll"
-        )
-        expectEqual(
-            SectionDragMath.commandForDragEvent(kind: .other, inTopEdge: true),
-            .ignore,
-            "non-drag events are ignored"
-        )
-
         let modes = SectionDragMath.autoScrollTimerRunLoopModes
         expect(modes.contains(.common), "auto-scroll timer is added for RunLoop.common")
         expect(
@@ -1045,6 +929,8 @@ enum SectionDragMathTests {
         expectEqual(SectionDragMath.steppedSectionBeatCount(stored: 4, meter: "4/4", barDelta: 1), 8, "one bar up from 4 is 8")
         expectEqual(SectionDragMath.steppedSectionBeatCount(stored: 4, meter: "4/4", barDelta: -1), 4, "cannot step below one bar")
         expectEqual(SectionDragMath.steppedSectionBeatCount(stored: 0, meter: "6/8", barDelta: 0), 6, "unset 6/8 stays one bar of 6")
+        expectEqual(SectionDragMath.lyricBeatTarget(stored: 7, meter: "4/4", lyrics: "走过老街"), 7, "manual pickup survives lyric targeting")
+        expectEqual(SectionDragMath.effectiveSectionBeatCount(stored: 7, meter: "6/8"), 7, "changing meter does not round an existing count")
         let sectionCounts = [4, 8]
         expectEqual(SectionDragMath.sectionIndex(atBeat: 0, counts: sectionCounts), 0, "beat 0 belongs to the first section")
         expectEqual(SectionDragMath.sectionIndex(atBeat: 3, counts: sectionCounts), 0, "beat 3 belongs to the first section")
@@ -1103,13 +989,13 @@ enum SectionDragMathTests {
         expectEqual(SectionLyricCodec.storedBeatCount(parsed: 0, meter: "4/4"), 0, "missing Beats is not stored as one bar")
         expectEqual(SectionLyricCodec.storedBeatCount(parsed: 8, meter: "4/4"), 8, "a multiple is stored as itself")
         let storedFive = SectionLyricCodec.storedBeatCount(parsed: 5, meter: "4/4")
-        expect(storedFive > 0 && storedFive % 4 == 0 && storedFive != 5, "a non-multiple Beats value is stored aligned")
+        expectEqual(storedFive, 5, "an explicit partial bar survives legacy import")
         expect(SectionLyricCodec.sectionBeatCount(in: "Beat: 4/4") == nil, "song meter Beat is not a section beat count")
 
         // 版本比较和远端版本载荷（测试注入，不联网）。
 
-        expectEqual(AppReleaseMath.displayVersion, "v1.8.5", "display version is v1.8.5")
-        expectEqual(AppReleaseMath.marketingVersion, "1.8.5", "marketing version is 1.8.5")
+        expectEqual(AppReleaseMath.displayVersion, "v1.8.6", "display version is v1.8.6")
+        expectEqual(AppReleaseMath.marketingVersion, "1.8.6", "marketing version is 1.8.6")
         expectEqual(AppReleaseMath.compare(local: "v1.8.0", remote: "v1.7.10"), 1, "1.8.0 is newer than GitHub 1.7.10")
         expectEqual(AppReleaseMath.compare(local: "v1.7.9", remote: "v1.7.10"), -1, "1.7.9 is older than 1.7.10")
         expectEqual(AppReleaseMath.compare(local: "v1.7.10 Extra", remote: "v1.7.10"), 0, "letter suffix does not change numeric compare")
@@ -1649,30 +1535,13 @@ enum SectionDragMathTests {
         )
         expectEqual(plainCaret.height, CGFloat(20), "caret on a line without ruby stays the base height")
         expectEqual(plainCaret.origin.y, CGFloat(0), "caret on a line without ruby is not shifted")
-        expectEqual(LyricsRubyMath.systemCaretWidth, CGFloat(2), "search-field caret is the system 2pt bar")
-        expectEqual(LyricsRubyMath.caretWidth(fontSize: 13), LyricsRubyMath.systemCaretWidth, "small type keeps the system caret width")
-        expectEqual(LyricsRubyMath.caretWidth(fontSize: 16), LyricsRubyMath.systemCaretWidth, "default 16pt caret matches the song-search field")
-        expectEqual(LyricsRubyMath.caretWidth(fontSize: 22), LyricsRubyMath.systemCaretWidth, "larger type still uses the system caret width")
-        expectEqual(LyricsRubyMath.caretColor, NSColor.textInsertionPointColor, "caret uses the system insertion color, not body text")
-        expectEqual(LyricsRubyMath.caretMoveDuration, TimeInterval(0.1), "caret move duration is a short linear slide")
-        expect(
-            LyricsRubyMath.shouldAnimateCaretMove(
-                from: CGRect(x: 4, y: 10, width: 2, height: 16),
-                to: CGRect(x: 20, y: 10, width: 2, height: 16)
-            ),
-            "moving to another glyph animates"
+        let alignedCaret = LyricsRubyMath.alignCaret(
+            CGRect(x: 28.8, y: 10, width: 0, height: 18), scale: 2
         )
-        expect(
-            !LyricsRubyMath.shouldAnimateCaretMove(
-                from: CGRect(x: 4, y: 10, width: 2, height: 16),
-                to: CGRect(x: 4.2, y: 10, width: 2, height: 16)
-            ),
-            "sub-pixel jitter does not animate"
-        )
-        expect(
-            !LyricsRubyMath.shouldAnimateCaretMove(from: .null, to: CGRect(x: 4, y: 10, width: 2, height: 16)),
-            "first placement does not animate"
-        )
+        expectEqual(alignedCaret.midX, CGFloat(29), "the caret is centered on the insertion boundary")
+        expectEqual(alignedCaret.width, CGFloat(2), "a two-point caret stays legible on Retina")
+        expectEqual(alignedCaret.height, CGFloat(18), "alignment preserves the line height")
+        expectEqual(LyricsRubyMath.caretColor, NSColor.textInsertionPointColor, "caret follows the system text field")
 
         // 选区范围不变。底色碰到换行时停在最后一个字，不把行尾空白涂上。
         let textEnd = LyricsRubyMath.selectionTextEndX(
@@ -1787,44 +1656,6 @@ enum SectionDragMathTests {
             NSRange(location: 4, length: 1),
             "double-click on an empty line does not jump upward"
         )
-        let inserted = LyricsRubyMath.insertionRect(
-            fragment: tallCaret,
-            extraRubyHeight: extraRuby,
-            baseLineHeight: baseCaret,
-            lineHasRuby: true,
-            fontSize: 16
-        )
-        expectEqual(inserted.height, baseCaret, "insertion height covers the kanji, not the ruby")
-        expectEqual(inserted.origin.y, extraRuby, "insertion starts below the ruby band")
-        expectEqual(inserted.origin.x, tallCaret.origin.x, "insertion keeps the glyph x")
-        expectEqual(inserted.width, LyricsRubyMath.systemCaretWidth, "placeholder width becomes the system caret width")
-        let proposedInserted = LyricsRubyMath.insertionRect(
-            fragment: CGRect(x: 4, y: 0, width: 2, height: extraRuby + baseCaret),
-            extraRubyHeight: extraRuby,
-            baseLineHeight: baseCaret,
-            lineHasRuby: true,
-            fontSize: 16
-        )
-        expectEqual(proposedInserted.width, CGFloat(2), "AppKit's 2pt insertion width is kept")
-        let shortInserted = LyricsRubyMath.insertionRect(
-            fragment: CGRect(x: 4, y: 0, width: 1, height: baseCaret),
-            extraRubyHeight: extraRuby,
-            baseLineHeight: baseCaret,
-            lineHasRuby: true,
-            fontSize: 16
-        )
-        expectEqual(shortInserted.origin.y, extraRuby, "font-height insertion on a ruby line moves down onto the kanji")
-        expectEqual(shortInserted.height, baseCaret, "shifted insertion keeps the kanji height")
-        let plainInserted = LyricsRubyMath.insertionRect(
-            fragment: CGRect(x: 4, y: 0, width: 1, height: 20),
-            extraRubyHeight: extraRuby,
-            baseLineHeight: baseCaret,
-            lineHasRuby: false,
-            fontSize: 22
-        )
-        expectEqual(plainInserted.height, CGFloat(20), "plain-line insertion stays the base height")
-        expectEqual(plainInserted.origin.y, CGFloat(0), "plain-line insertion is not shifted")
-        expectEqual(plainInserted.width, LyricsRubyMath.systemCaretWidth, "plain-line insertion uses the system caret width")
         // 指针：编辑框内一律 I 形，只有可点按的注音那一块给箭头
         expectEqual(LyricsRubyMath.pointerKind(overTappableRuby: true), .arrow, "the pointer is an arrow over a reading that can be clicked")
         expectEqual(LyricsRubyMath.pointerKind(overTappableRuby: false), .iBeam, "everywhere else in the lyrics box stays an I-beam")
@@ -2077,25 +1908,31 @@ enum SectionDragMathTests {
         )
         expect(LyricsRubyMath.kern(at: 0, in: withKern) + LyricsRubyMath.kern(at: 1, in: withKern) > 0, "attributed string applies the extra kern")
 
-        expectEqual(AppReleaseMath.displayVersion, "v1.8.5", "shipped display version")
-        expectEqual(AppReleaseMath.marketingVersion, "1.8.5", "shipped marketing version")
+        expectEqual(AppReleaseMath.displayVersion, "v1.8.6", "shipped display version")
+        expectEqual(AppReleaseMath.marketingVersion, "1.8.6", "shipped marketing version")
         let shown = ChangelogContent.displayedEntries
         let latest = shown.filter(\.isLatest)
-        expectEqual(latest.map(\.version), ["v1.8.5"], "only latest changelog row is v1.8.5")
-        expectEqual(latest.first?.date ?? "", "2026-10-13", "v1.8.5 date is October 13")
+        expectEqual(latest.map(\.version), ["v1.8.6"], "only latest changelog row is v1.8.6")
+        expectEqual(latest.first?.date ?? "", "2026-12-13", "v1.8.6 date is December 13")
         expect(!shown.contains(where: { $0.version == "v1.8.4" && $0.isLatest }), "v1.8.4 is not latest")
         expect(!shown.contains(where: { $0.version == "v1.8.3" && $0.isLatest }), "v1.8.3 is not latest")
         expect(!shown.contains(where: { $0.version == "v1.8.2" && $0.isLatest }), "v1.8.2 is not latest")
         expect(!shown.contains(where: { $0.version == "v1.8.1" && $0.isLatest }), "v1.8.1 is not latest")
         expectEqual(shown.first { $0.version == "v1.7.10" }?.date ?? "", "2026-06-26", "displayed v1.7.10 date is June 26")
         expect(!shown.contains(where: { $0.version.contains("Extra") }), "Extra heading is folded into v1.7.10")
+        let releaseNotes = ["自动选中歌名", "自動選取歌名", "no longer selects the song title", "曲名が自動選択", "곡 제목이 자동으로 선택", "selecciona el título"]
+        for (index, lang) in AppLanguage.allCases.enumerated() {
+            expect(latest.first?.markdown(for: lang).contains(releaseNotes[index]) == true, "v1.8.6 has the bug-fix note in \(lang.rawValue)")
+        }
+        let previous185 = shown.first { $0.version == "v1.8.5" }!
+        expect(!previous185.isLatest, "v1.8.5 remains in history and is not latest")
         let bodies = [
-            latest[0].bodyMarkdown,
-            latest[0].bodyMarkdownZHT ?? "",
-            latest[0].bodyMarkdownEN ?? "",
-            latest[0].bodyMarkdownJA ?? "",
-            latest[0].bodyMarkdownKO ?? "",
-            latest[0].bodyMarkdownES ?? "",
+            previous185.bodyMarkdown,
+            previous185.bodyMarkdownZHT ?? "",
+            previous185.bodyMarkdownEN ?? "",
+            previous185.bodyMarkdownJA ?? "",
+            previous185.bodyMarkdownKO ?? "",
+            previous185.bodyMarkdownES ?? "",
         ]
         expectEqual(bodies.filter { !$0.isEmpty }.count, 6, "v1.8.5 has six language bodies")
         let beatNotes = [
@@ -2319,17 +2156,17 @@ enum SectionDragMathTests {
         let suiteName = "SimpleMelodyTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
-        let keyStore = LLMAPIKeyStore(defaults: defaults)
-        expectEqual(keyStore.current(), .empty, "api connection store starts empty")
+        let keyStore = LLMAPIKeyStore(defaults: defaults, vault: RegressionCredentialVault())
+        expectEqual((try! keyStore.current()), .empty, "api connection store starts empty")
         let typed = LLMConnection(
             baseURL: "https://provider.example/v1",
             modelName: "model-\(UUID().uuidString)",
             apiKey: "key-\(UUID().uuidString)"
         )
-        keyStore.save(typed)
-        expectEqual(keyStore.current(), typed, "saved provider URL, model name, and api key read back from the same store")
-        keyStore.clear()
-        expectEqual(keyStore.current(), .empty, "cleared api connection is empty")
+        try! keyStore.save(typed)
+        expectEqual((try! keyStore.current()), typed, "saved provider URL, model name, and api key read back from the same store")
+        try! keyStore.clear()
+        expectEqual((try! keyStore.current()), .empty, "cleared api connection is empty")
         defaults.removePersistentDomain(forName: suiteName)
 
         // 创意的范围、提示词、回复和请求。
@@ -2427,11 +2264,12 @@ enum SectionDragMathTests {
         )
         expectEqual(mismatched, imagineDoc, "mismatched reply writes nothing")
         let created = ImagineWorkflow.apply(
-            reply: "Language: en\nBPM: 128\nKey: Am\nBeat: 6/8\nSection: s1\nLyrics:\nnew alpha\nNotes:\nsoft",
+            reply: "Language: en\nBPM: 128\nKey: Am\nBeat: 6/8\nSection: s1\nLyrics:\nnew alpha\nTranslation:\n新的开场\nNotes:\nsoft\nSection: s2\nLyrics:\nbeta line",
             action: .create,
             scope: .song,
             document: imagineDoc,
-            allowSongBasics: true
+            allowSongBasics: true,
+            interfaceLanguage: .simplifiedChinese
         )
         expectEqual(created.languages, "en", "whole-song creative can set language")
         expectEqual(created.bpm, 128, "whole-song creative can set BPM")
@@ -2459,29 +2297,48 @@ enum SectionDragMathTests {
             scope: .section("s1"),
             document: lockedDoc,
             targetLanguage: "",
-            userPrompt: ""
+            userPrompt: "",
+            interfaceLanguage: .simplifiedChinese
         )!
-        expect(lockedCreate.system.contains("音节数必须正好等于"), "create tells the model to match beats")
-        expect(lockedCreate.user.contains("演唱音节数必须等于该段 Beats"), "create request repeats the beat alignment")
+        expect(!lockedCreate.system.contains("音节数必须正好等于"), "create does not equate syllables with musical beats")
+        expect(lockedCreate.user.contains("音节数不等于拍数"), "create request keeps musical density separate from beat count")
         expect(lockedCreate.user.contains("Beats: 8"), "create request sends the section beat count")
         expect(lockedCreate.user.contains("BeatsLocked: yes"), "a stored beat count is locked")
+        var partialDoc = lockedDoc
+        partialDoc.sections[0].beatCount = 7
+        let echoedBeats = ImagineWorkflow.apply(
+            reply: "Section: s1\nBeats: 7", action: .create, scope: .section("s1"),
+            document: partialDoc, interfaceLanguage: .simplifiedChinese
+        )
+        expectEqual(echoedBeats.sections[0].beatCount, 7, "echoing a manually set partial bar keeps it intact")
         let writtenBeats = ImagineWorkflow.apply(
-            reply: "Section: s1\nBeats: 16\nLyrics:\n走过老街的青石板路",
+            reply: "Section: s1\nBeats: 16\nLyrics:\n走过老街的青石板路\nNotes:\n主歌放慢语速并在句尾换气",
             action: .create,
             scope: .section("s1"),
-            document: lockedDoc
+            document: lockedDoc,
+            interfaceLanguage: .simplifiedChinese
         )
         expectEqual(writtenBeats.sections[0].beatCount, 16, "an explicit Beats field is stored")
         expectEqual(writtenBeats.sections[0].body, "走过老街的青石板路", "lyrics are kept with the beat count")
-        let keptBeats = ImagineWorkflow.apply(
-            reply: "Section: s1\nLyrics:\n新的一句",
+        let imagineBeatsOnly = ImagineWorkflow.apply(
+            reply: "Section: s1\nBeats: 16",
             action: .create,
             scope: .section("s1"),
-            document: lockedDoc
+            document: lockedDoc,
+            interfaceLanguage: .simplifiedChinese
+        )
+        expectEqual(imagineBeatsOnly.sections[0].beatCount, 16, "pure beat change updates Beats without touching lyrics")
+        expectEqual(imagineBeatsOnly.sections[0].body, "旧词", "pure beat change preserves lyrics")
+        let keptBeats = ImagineWorkflow.apply(
+            reply: "Section: s1\nLyrics:\n新的一句\nNotes:\n轻声起句",
+            action: .create,
+            scope: .section("s1"),
+            document: lockedDoc,
+            interfaceLanguage: .simplifiedChinese
         )
         expectEqual(keptBeats.sections[0].beatCount, 8, "omitting Beats keeps the stored count")
         let opened = ImagineWorkflow.apply(
-            reply: "Section: s1\nLyrics:\n走过老街啊",
+            reply: "Section: s1\nLyrics:\n走过老街啊\nNotes:\n平稳过渡到下一段",
             action: .create,
             scope: .song,
             document: ImagineDocument(
@@ -2495,24 +2352,27 @@ enum SectionDragMathTests {
                 sections: [
                     ImagineSection(id: "s1", marker: "[Verse]", body: "", translation: "", notes: ""),
                 ]
-            )
+            ),
+            interfaceLanguage: .simplifiedChinese
         )
         expectEqual(opened.sections[0].beatCount, 8, "unset section fits new lyrics up to a whole bar")
         let presentBasics = ImagineWorkflow.apply(
-            reply: "Language: en\nBPM: 128\nKey: Am\nBeat: 6/8\nSection: s1\nLyrics:\nnew alpha",
+            reply: "Language: en\nBPM: 128\nKey: Am\nBeat: 6/8\nSection: s1\nLyrics:\nnew alpha\nTranslation:\n新的主歌\nNotes:\n保持律动\nSection: s2\nLyrics:\nbeta line",
             action: .create,
             scope: .song,
-            document: imagineDoc
+            document: imagineDoc,
+            interfaceLanguage: .simplifiedChinese
         )
         expectEqual(presentBasics.languages, "en", "present language field is written")
         expectEqual(presentBasics.bpm, 128, "present BPM field is written")
         expectEqual(presentBasics.musicalKey, "Am", "present 调式 field is written")
         expectEqual(presentBasics.beat, "6/8", "present 节拍 field is written")
         let omittedBasics = ImagineWorkflow.apply(
-            reply: "Section: s1\nLyrics:\nnew alpha",
+            reply: "Section: s1\nLyrics:\nnew alpha\nTranslation:\n新的主歌\nNotes:\n保持律动\nSection: s2\nLyrics:\nbeta line",
             action: .create,
             scope: .song,
-            document: imagineDoc
+            document: imagineDoc,
+            interfaceLanguage: .simplifiedChinese
         )
         expectEqual(omittedBasics.languages, "ja", "omitted language field is left unchanged")
         expectEqual(omittedBasics.bpm, 90, "omitted BPM field is left unchanged")
@@ -2520,18 +2380,20 @@ enum SectionDragMathTests {
         expectEqual(omittedBasics.beat, "4/4", "omitted 节拍 field is left unchanged")
         expectEqual(omittedBasics.sections[0].body, "new alpha", "lyrics still write when song basics are omitted")
         let titled = ImagineWorkflow.apply(
-            reply: "Title: 新夜航\nSection: s1\nLyrics:\nnew alpha",
+            reply: "Title: 新夜航\nSection: s1\nLyrics:\nnew alpha\nTranslation:\n新的主歌\nNotes:\n保持律动\nSection: s2\nLyrics:\nbeta line",
             action: .create,
             scope: .song,
-            document: imagineDoc
+            document: imagineDoc,
+            interfaceLanguage: .simplifiedChinese
         )
         expectEqual(titled.title, "新夜航", "Title field writes the song title")
         expectEqual(titled.sections[0].body, "new alpha", "lyrics still write with Title")
         let zhTitle = ImagineWorkflow.apply(
-            reply: "歌名: 港口\nSection: s1\nLyrics:\nnew alpha",
+            reply: "歌名: 港口\nSection: s1\nLyrics:\nnew alpha\nTranslation:\n新的主歌\nNotes:\n保持律动\nSection: s2\nLyrics:\nbeta line",
             action: .create,
             scope: .song,
-            document: imagineDoc
+            document: imagineDoc,
+            interfaceLanguage: .simplifiedChinese
         )
         expectEqual(zhTitle.title, "港口", "歌名 alias writes Title")
         var blankSong = imagineDoc
@@ -2563,7 +2425,7 @@ enum SectionDragMathTests {
             userPrompt: ""
         )!
         expect(missingCompose.user.contains("当前空白必须补上并遵循格式: BPM"), "filled song still fills blank BPM")
-        expect(missingCompose.user.contains("没有修改必要"), "unchanged filled fields may be omitted")
+        expect(missingCompose.user.contains("保持不变，整项省略"), "filled metadata is protected unless a change is authorized")
         expect(ImagineWorkflow.compose(
             action: .create,
             scope: .song,
@@ -2581,6 +2443,13 @@ enum SectionDragMathTests {
             Section: s1
             Lyrics:
             new alpha
+            Translation:
+            新的主歌
+            Notes:
+            保持港口的克制情绪
+            Section: s2
+            Lyrics:
+            beta line
             Idea: 1
             Type: Setting
             Content:
@@ -2589,7 +2458,8 @@ enum SectionDragMathTests {
             action: .create,
             scope: .song,
             document: withIdeas,
-            keepCurrentFormat: true
+            keepCurrentFormat: true,
+            interfaceLanguage: .simplifiedChinese
         )
         expectEqual(ideaReply.ideaItems.count, 1, "ideas keep slot count when format is kept")
         expectEqual(ideaReply.ideaItems[0].content, "雨中的港口", "Idea Content writes 灵感设定")
@@ -2613,14 +2483,19 @@ enum SectionDragMathTests {
         expectEqual(ideaOverreach.document.ideaItems, [], "段落Imagine does not write ideas")
         var noted = imagineDoc
         noted.sections[0].notes = "原来的笔记"
-        let notesDump = ImagineWorkflow.apply(
-            reply: "Section: s1\nNotes:\n一行译文",
+        let notesDump = ImagineWorkflow.applyResult(
+            reply: "Section: s1\nNotes:\n在第二拍换气。",
             action: .translate,
             scope: .section("s1"),
-            document: noted
+            document: noted,
+            targetLanguage: "中文",
+            interfaceLanguage: .simplifiedChinese
         )
-        expectEqual(notesDump.sections[0].translation, "一行译文", "mislabeled Notes still land in translation")
-        expectEqual(notesDump.sections[0].notes, "原来的笔记", "translation does not overwrite notes")
+        expect(!notesDump.issues.isEmpty, "mislabeled Notes-only translation reply is rejected")
+        expect(notesDump.issues.contains(where: { $0.field == .translation && $0.reason == .missingField }), "missing Translation is reported")
+        expect(notesDump.issues.contains(where: { $0.field == .notes && $0.reason == .forbiddenField }), "misplaced Notes on translate is reported")
+        expectEqual(notesDump.document.sections[0].translation, "", "mislabeled Notes never land in translation")
+        expectEqual(notesDump.document.sections[0].notes, "原来的笔记", "translation does not overwrite notes")
         let bothFields = ImagineWorkflow.apply(
             reply: "Section: s1\nTranslation:\n正经译文\nNotes:\n正经译文",
             action: .translate,
@@ -2637,7 +2512,7 @@ enum SectionDragMathTests {
         )
         expectEqual(zhLabel.sections[0].translation, "中文标签译文", "Chinese Translation label is recognized")
         expectEqual(zhLabel.sections[0].notes, "", "Chinese translation does not land in notes")
-        let splitReply = "Section: 1\nLyrics:\none verse\nSection: 2\nLyrics:\ntwo chorus"
+        let splitReply = "Section: 1\nLyrics:\none verse\nTranslation:\n第一主歌\nNotes:\n主歌以低声起句\nSection: 2\nLyrics:\ntwo chorus\nTranslation:\n第二副歌\nNotes:\n副歌推高情绪"
         let splitDoc = ImagineDocument(
             title: "夜航",
             artist: "A",
@@ -2656,12 +2531,33 @@ enum SectionDragMathTests {
             action: .create,
             scope: .song,
             document: splitDoc,
-            keepCurrentFormat: true
+            keepCurrentFormat: true,
+            interfaceLanguage: .simplifiedChinese
         )
         expectEqual(split.sections.count, 2, "依照当前格式 keeps the section count")
         expectEqual(split.sections[0].body, "one verse", "labeled sections fill lyric boxes in order")
         expectEqual(split.sections[1].body, "two chorus", "second labeled section does not dump into the first")
         expectEqual(split.sections[0].id, "s1", "依照当前格式 keeps reserved slot ids")
+        let reversedSplit = ImagineWorkflow.apply(
+            reply: "Section: s2\nLyrics:\ntwo chorus\nTranslation:\n第二副歌\nNotes:\n副歌推高情绪\nSection: s1\nLyrics:\none verse\nTranslation:\n第一主歌\nNotes:\n主歌以低声起句",
+            action: .create,
+            scope: .song,
+            document: splitDoc,
+            keepCurrentFormat: true,
+            interfaceLanguage: .simplifiedChinese
+        )
+        expectEqual(reversedSplit.sections[0].body, "one verse", "reversed UUID reply still places Verse into s1")
+        expectEqual(reversedSplit.sections[1].body, "two chorus", "reversed UUID reply still places Chorus into s2")
+        let partialSplit = ImagineWorkflow.applyResult(
+            reply: "Section: s2\nLyrics:\ntwo chorus\nTranslation:\n第二副歌\nNotes:\n副歌推高情绪",
+            action: .create,
+            scope: .song,
+            document: splitDoc,
+            keepCurrentFormat: true,
+            interfaceLanguage: .simplifiedChinese
+        )
+        expect(partialSplit.issues.contains(where: { $0.sectionID == "s1" && $0.reason == .missingSection }), "missing required section s1 is reported")
+        expectEqual(partialSplit.document, splitDoc, "missing required section keeps the entire original song")
         var mixedFormat = imagineDoc
         mixedFormat.sections[0].body = ""
         mixedFormat.sections[0].notes = ""
@@ -2679,11 +2575,12 @@ enum SectionDragMathTests {
         expect(!offCompose.user.contains("alpha line"), "依照当前格式 off does not send other current lyrics")
         expect(offCompose.user.contains("BPM: 90"), "依照当前格式 off still sends song basics")
         let offPlaced = ImagineWorkflow.apply(
-            reply: "Section: 1\nLyrics:\nnew front",
+            reply: "Section: 1\nLyrics:\nnew front\nTranslation:\n新开篇\nNotes:\n开篇轻入",
             action: .create,
             scope: .song,
             document: mixedFormat,
-            keepCurrentFormat: false
+            keepCurrentFormat: false,
+            interfaceLanguage: .simplifiedChinese
         )
         expectEqual(offPlaced.sections.count, 2, "filled sections stay after AI slots")
         expectEqual(offPlaced.sections[0].body, "new front", "blank slots are replaced by the reply")
@@ -2723,10 +2620,11 @@ enum SectionDragMathTests {
         expect(dump.overreach, "dumping another section's lyrics is overreach")
         expectEqual(dump.document.sections[0].body, "alpha line", "dump does not write the target section")
         let sectionOnly = ImagineWorkflow.applyResult(
-            reply: "Section: s1\nLyrics:\nnew alpha",
+            reply: "Section: s1\nLyrics:\nnew alpha\nTranslation:\n新的主歌\nNotes:\n轻声进拍",
             action: .create,
             scope: .section("s1"),
-            document: imagineDoc
+            document: imagineDoc,
+            interfaceLanguage: .simplifiedChinese
         )
         expect(!sectionOnly.overreach, "returning only the target section is not overreach")
         expectEqual(sectionOnly.document.sections[0].body, "new alpha", "target section still writes")
@@ -2756,10 +2654,11 @@ enum SectionDragMathTests {
         expectEqual(echoed.sections[1].body, "beta line", "lowercase echo does not touch another section")
         expectEqual(echoed.bpm, 90, "lowercase section echo leaves BPM unchanged")
         let echoedLyrics = ImagineWorkflow.apply(
-            reply: "Section: \(verseID.lowercased())\nLyrics:\nnew alpha",
+            reply: "Section: \(verseID.lowercased())\nLyrics:\nnew alpha\nTranslation:\n新的主歌\nNotes:\n保留原节奏",
             action: .create,
             scope: .section(verseID),
-            document: uuidDoc
+            document: uuidDoc,
+            interfaceLanguage: .simplifiedChinese
         )
         expectEqual(echoedLyrics.sections[0].body, "new alpha", "lowercase UUID echo still writes lyrics")
         expectEqual(echoedLyrics.sections[1].translation, "old chorus", "lowercase lyric echo leaves the other section")
@@ -2861,12 +2760,20 @@ enum SectionDragMathTests {
         expectEqual(placedFuri.sections[0].body, "東京は負けず劣らず", "furigana does not rewrite lyrics")
         expectEqual(placedFuri.sections[1].annotations.count, 0, "section furigana does not write the other section")
         let candidateFuri = ImagineWorkflow.apply(
-            reply: "Section: s2\nRuby:\n人｜ひと/にん\n四｜し/よん",
+            reply: "Section: s2\nRuby:\n人｜ひと/にん",
             action: .furigana,
             scope: .section("s2"),
             document: furiganaDoc
         )
         expectEqual(candidateFuri.sections[1].annotations.first?.phonetic ?? "", "ひと", "candidate slash keeps the first hiragana")
+        let unanchoredFuri = ImagineWorkflow.applyResult(
+            reply: "Section: s2\nRuby:\n人｜ひと/にん\n四｜し/よん",
+            action: .furigana,
+            scope: .section("s2"),
+            document: furiganaDoc
+        )
+        expect(unanchoredFuri.issues.contains(where: { $0.field == .ruby && $0.reason == .invalidRubyRange }), "unanchored ruby pair is rejected")
+        expectEqual(unanchoredFuri.document.sections[1].annotations.count, 0, "unanchored ruby does not partially write")
         let skippedLatin = ImagineWorkflow.apply(
             reply: "Section: s1\nRuby:\n東京｜Tokyo",
             action: .furigana,
@@ -2906,7 +2813,7 @@ enum SectionDragMathTests {
         expectEqual(shrunk[0].original, "負", "leading kana is not part of the ruby base")
         expectEqual(shrunk[0].phonetic, "ま", "reading drops the okurigana copied from the lyrics")
         let songFuri = ImagineWorkflow.apply(
-            reply: "Section: s1\nRuby:\n東京｜とうきょう\nSection: s2\nRuby:\n人｜ひと",
+            reply: "Section: s1\nRuby:\n東京｜とうきょう\n負｜ま\n劣｜おと\nSection: s2\nRuby:\n人｜ひと",
             action: .furigana,
             scope: .song,
             document: furiganaDoc
@@ -2933,6 +2840,7 @@ enum SectionDragMathTests {
             Section: 1
             Ruby:
             東京｜とうきょう
+            空｜そら
             Section: 2
             Ruby:
             人｜ひと
@@ -2949,15 +2857,24 @@ enum SectionDragMathTests {
             Marker: [Chorus]
             Lyrics:
             new front
+            Translation:
+            新副歌
+            Notes:
+            副歌拉开声场
             Section: 2
             Marker: [Bridge]
             Lyrics:
             new back
+            Translation:
+            新桥段
+            Notes:
+            桥段收窄织体
             """,
             action: .create,
             scope: .song,
             document: mixedFormat,
-            keepCurrentFormat: false
+            keepCurrentFormat: false,
+            interfaceLanguage: .simplifiedChinese
         )
         expectEqual(markerPlaced.sections[0].marker, "[Chorus]", "create copies Chorus Marker onto a new slot")
         expectEqual(markerPlaced.sections[1].marker, "[Bridge]", "create copies Bridge Marker onto the next slot")
@@ -3030,31 +2947,46 @@ enum SectionDragMathTests {
             userPrompt: ""
         )!
         expect(furiSeesRuby.user.contains("東京｜とうきょう"), "furigana compose sends existing readings")
-        let droppedRuby = ImagineWorkflow.apply(
+        let missingRubyBlocked = ImagineWorkflow.applyResult(
             reply: "Section: s1\nLyrics:\n新しい歌詞",
             action: .create,
             scope: .section("s1"),
-            document: annotatedDoc
+            document: annotatedDoc,
+            interfaceLanguage: .simplifiedChinese
         )
-        expectEqual(droppedRuby.sections[0].body, "新しい歌詞", "create can rewrite lyrics")
-        expectEqual(droppedRuby.sections[0].annotations.count, 0, "create that rewrites lyrics drops old readings")
-        let createdRuby = ImagineWorkflow.apply(
-            reply: "Section: s1\nLyrics:\n東京は空\nRuby:\n東京｜とうきょう",
+        expect(!missingRubyBlocked.issues.isEmpty, "rewriting Japanese lyrics without translation, notes, or ruby is blocked")
+        expectEqual(missingRubyBlocked.document.sections[0].body, "東京は負けず劣らず", "blocked rewrite preserves original lyrics")
+        expectEqual(missingRubyBlocked.document.sections[0].annotations.count, 1, "blocked rewrite preserves original readings")
+        let droppedRuby = ImagineWorkflow.apply(
+            reply: "Section: s1\nLyrics:\n新しい歌詞\nTranslation:\n新的歌词\nNotes:\n改用更轻柔的语调",
             action: .create,
             scope: .section("s1"),
-            document: annotatedDoc
+            document: annotatedDoc,
+            userPrompt: "不注音",
+            interfaceLanguage: .simplifiedChinese
+        )
+        expectEqual(droppedRuby.sections[0].body, "新しい歌詞", "create can rewrite lyrics")
+        expectEqual(droppedRuby.sections[0].annotations.count, 0, "create that rewrites lyrics drops old readings when furigana is skipped")
+        let createdRuby = ImagineWorkflow.apply(
+            reply: "Section: s1\nLyrics:\n東京は空\nTranslation:\n东京的天空\nNotes:\n第二拍轻轻换气\nRuby:\n東京｜とうきょう\n空｜そら",
+            action: .create,
+            scope: .section("s1"),
+            document: annotatedDoc,
+            interfaceLanguage: .simplifiedChinese
         )
         expectEqual(createdRuby.sections[0].body, "東京は空", "create with Ruby keeps the new lyrics")
-        expectEqual(createdRuby.sections[0].annotations.count, 1, "create with Ruby writes the reading")
+        expectEqual(createdRuby.sections[0].annotations.count, 2, "create with Ruby writes all readings")
         expectEqual(createdRuby.sections[0].annotations[0].phonetic, "とうきょう", "create Ruby uses 汉字｜读音")
         let songCreatedRuby = ImagineWorkflow.apply(
-            reply: "Section: s1\nLyrics:\n東京\nRuby:\n東京｜とうきょう\nSection: s2\nLyrics:\n人",
+            reply: "Section: s1\nLyrics:\n東京\nTranslation:\n东京\nNotes:\n起句留白\nRuby:\n東京｜とうきょう\nSection: s2\nLyrics:\n人\nTranslation:\n行人的背影\nNotes:\n尾音收短\nRuby:\n人｜ひと",
             action: .create,
             scope: .song,
-            document: annotatedDoc
+            document: annotatedDoc,
+            userPrompt: "改写为更简洁的意象",
+            interfaceLanguage: .simplifiedChinese
         )
         expectEqual(songCreatedRuby.sections[0].annotations.first?.phonetic ?? "", "とうきょう", "whole-song create writes Ruby")
-        expectEqual(songCreatedRuby.sections[1].annotations.count, 0, "whole-song create drops readings when lyrics change without Ruby")
+        expectEqual(songCreatedRuby.sections[1].annotations.first?.phonetic ?? "", "ひと", "whole-song create writes s2 Ruby")
 
         let savedConnection = LLMConnection(baseURL: "https://api.deepseek.com", modelName: "", apiKey: "sk-test")
         let noModel = ImagineAPI.chatRequest(connection: savedConnection, system: sectionTranslate.system, user: sectionTranslate.user)!
@@ -3190,14 +3122,6 @@ enum SectionDragMathTests {
         expectEqual(intent(primary, 3, 0, ended: true), .pending, "primary movement under the slop stays a click")
         expectEqual(intent(primary, 4, 0), .reorder, "primary drag past the slop reorders")
         expectEqual(intent(primary, 0, 4), .reorder, "primary vertical drag still reorders")
-        expect(
-            !SectionDragMath.mapsPressToSectionReorder(inTextBox: true),
-            "a press inside a text box does not start section reorder"
-        )
-        expect(
-            SectionDragMath.mapsPressToSectionReorder(inTextBox: false),
-            "a press outside a text box can still start section reorder"
-        )
         let staleBand = SectionDragMath.SectionRowBand(id: a, rect: CGRect(x: 0, y: 100, width: 180, height: 320))
         let collapsedBand = SectionDragMath.SectionRowBand(id: b, rect: CGRect(x: 0, y: 370, width: 180, height: 50))
         let belowBand = SectionDragMath.SectionRowBand(id: c, rect: CGRect(x: 0, y: 300, width: 180, height: 60))
@@ -3230,6 +3154,29 @@ enum SectionDragMathTests {
         )
         let upperBand = SectionDragMath.SectionRowBand(id: a, rect: CGRect(x: 0, y: 100, width: 180, height: 100))
         let lowerBand = SectionDragMath.SectionRowBand(id: b, rect: CGRect(x: 0, y: 40, width: 180, height: 40))
+        let sourceBand = SectionDragMath.SectionRowBand(id: c, rect: CGRect(x: 0, y: 210, width: 180, height: 60))
+        let order = [c, a, b, d]
+        let visible = [upperBand, lowerBand]
+        let upperHalf = SectionDragMath.sectionDropSlot(
+            at: CGPoint(x: 20, y: 101), rows: visible, orderedIDs: order, sourceID: c
+        )
+        let lowerHalf = SectionDragMath.sectionDropSlot(
+            at: CGPoint(x: 20, y: 79), rows: visible, orderedIDs: order, sourceID: c
+        )
+        expectEqual(upperHalf?.lineY, 90, "the two cards share the center of their gap")
+        expectEqual(lowerHalf?.lineY, upperHalf?.lineY, "the shared line is stable across the two target halves")
+        expectEqual(upperHalf?.order, [a, c, b, d], "offscreen source and trailing rows remain in the same order")
+        expectEqual(lowerHalf?.order, upperHalf?.order, "both sides of the shared line commit the same order")
+        expect(SectionDragMath.sectionDropSlot(
+            at: CGPoint(x: 20, y: 203), rows: [sourceBand] + visible, orderedIDs: order, sourceID: c
+        ) == nil, "no insertion line around the source hole")
+        let viewport = CGRect(x: 20, y: 10, width: 180, height: 300)
+        let topSpeed = SectionDragMath.sectionAutoScrollSpeed(pointer: CGPoint(x: 40, y: 305), viewport: viewport)
+        let bottomSpeed = SectionDragMath.sectionAutoScrollSpeed(pointer: CGPoint(x: 40, y: 15), viewport: viewport)
+        expect(topSpeed < 0 && bottomSpeed == -topSpeed, "both edges scroll towards the hidden rows")
+        expectEqual(SectionDragMath.sectionAutoScrollSpeed(
+            pointer: CGPoint(x: 40, y: 160), viewport: viewport
+        ), 0, "the viewport center does not autoscroll")
         expectEqual(
             SectionDragMath.sectionRowID(at: CGPoint(x: 20, y: 92), rows: [upperBand, lowerBand]),
             a,
@@ -3317,8 +3264,8 @@ enum SectionDragMathTests {
             ["Imagine", "Imagine", "Imagine", "Imagine", "Imagine", "Imagine"],
             ["部分UI交互动画", "部分UI互動動畫", "UI interaction animations", "UI操作のアニメーション", "UI 상호작용 애니메이션", "animaciones de interacción"],
         ]
-        let shownLatest = ChangelogContent.displayedEntries.first { $0.version == "v1.8.5" && $0.isLatest }
-        expect(shownLatest != nil, "displayed latest changelog is v1.8.5")
+        let shownLatest = ChangelogContent.displayedEntries.first { $0.version == "v1.8.5" && !$0.isLatest }
+        expect(shownLatest != nil, "displayed historical changelog retains v1.8.5")
         if let shownLatest {
             expectEqual(shownLatest.date, "2026-10-13", "displayed v1.8.5 date is October 13")
             for (index, lang) in uiLangs.enumerated() {
@@ -3603,7 +3550,6 @@ enum SectionDragMathTests {
 
         let sourceRoots = [
             URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent(),
-            URL(fileURLWithPath: "/Users/vlan_channel/.minimax-agent-cn/projects/SimpleMelody"),
         ]
         func shippedSource(_ relative: String) -> String {
             for root in sourceRoots {
@@ -3626,8 +3572,8 @@ enum SectionDragMathTests {
         expect(editorSource.contains("ImagineRunBook.start(previous: run"), "the next Imagine request continues from the kept generation")
         expect(editorSource.contains("ImagineRunBook.cancel(current: run)"), "cancel stores the generation the book kept")
         expect(editorSource.contains("SongLanguageEdit.toggled"), "language edits go through the pure toggle")
-        expect(editorSource.contains("SongFieldUndo.committed"), "BPM and key undo when the field is left")
-        expect(editorSource.contains("SongFieldUndo.discardsStaleFieldUndo"), "clicking back into BPM or key drops the stale field undo")
+        expect(editorSource.contains("fieldView.undo.recordMetadata"), "metadata edits register field-only undo when leaving the native control")
+        expect(editorSource.contains("editor.breakUndoCoalescing()"), "beginning a metadata edit establishes a native undo boundary")
         let confirmSource = sourceRoots.compactMap { root -> String? in
             let url = root.appendingPathComponent("SimpleMelody/Settings/DeleteConfirmator.swift")
             return try? String(contentsOf: url, encoding: .utf8)
@@ -3649,9 +3595,6 @@ enum SectionDragMathTests {
         expect(ideaSource.contains("composerFocused"), "the idea draft tracks focus")
         expect(sectionSource.contains("dropsFieldUndoOnSessionEnd: true"), "closing notes or translation drops the field undo")
         let pronunciationSource = shippedSource("SimpleMelody/Views/Pronunciation/PronunciationEditorView.swift")
-        expect(pronunciationSource.contains("func dismantleNSView"), "the text editor is torn down explicitly")
-        expect(pronunciationSource.contains("prepareForRemoval"), "removing the text editor resigns and clears its undo targets")
-        expect(pronunciationSource.contains("removeAllActions(withTarget:"), "window undo targets are cleared before the text view is released")
         expect(!pronunciationSource.contains("yieldsSectionReorder"), "the lyrics box does not yield its drag to section reorder")
         expect(!pronunciationSource.contains("beginSectionReorderDrag"), "the lyrics box does not start a section drag")
         expect(pronunciationSource.contains("proposedWordHit"), "double-click past a line targets the last character")
@@ -3672,15 +3615,10 @@ enum SectionDragMathTests {
         }.first ?? ""
         expect(settingsModel.contains("PreviewCaptionSource(rawValue: raw)"), "caption source reloads from its stored raw value")
         expect(settingsModel.contains("self.previewCaptionSource = .notes"), "a missing caption source falls back to notes")
-        expect(editorSource.contains("mapsPressToSectionReorder"), "section reorder refuses a press that starts in a text box")
         expect(!editorSource.contains("anchor: .center"), "section jumps do not center in the lyrics column")
         expect(editorSource.contains("proxy.scrollTo(id, anchor: .top)"), "section jumps sit on the divider under the metadata")
-        expect(editorSource.contains("song.orderedSections.map(\\.id)"), "section move animation follows the sorted order")
         expect(!editorSource.contains("song.sections.map(\\.id)"), "section move animation is not keyed to the unsorted id list")
-        expect(editorSource.contains("rowUnderPointer"), "only the row under the pointer starts a reorder drag")
-        expect(editorSource.contains("sectionRowID"), "collapsed reorder uses the tighter row when frames overlap")
         expect(!editorSource.contains("applyFittedFrame"), "layout does not rewrite section frames")
-        expect(editorSource.contains("不要在 layout 里改这个视图的 frame"), "the row tracker keeps the warning against a layout loop")
         expect(!previewSource.contains("anchor: .center"), "preview jumps do not center the section")
         expect(previewSource.contains("anchor: .top"), "preview jumps use the top edge under the metadata")
         expect(editorSource.contains("is NSTextView"), "section reorder treats text views as the text box")
@@ -3694,7 +3632,18 @@ enum SectionDragMathTests {
         print("----")
         print("passed=\(passed) failed=\(failed)")
         if failed > 0 {
+            #if SMELODY_XCTEST
+            XCTFail("Legacy assertion failures: \(failed)")
+#else
             exit(1)
+#endif
         }
     }
 }
+
+#if !SMELODY_XCTEST
+@main
+enum SectionDragMathTestsCommand {
+    @MainActor static func main() { SectionDragMathTests.main() }
+}
+#endif

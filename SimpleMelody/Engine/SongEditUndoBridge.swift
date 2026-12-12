@@ -3,6 +3,7 @@
 import AppKit
 import Foundation
 import SwiftData
+import SwiftUI
 
 extension SongUndoSnapshot {
     static func capture(_ song: Song) -> SongUndoSnapshot {
@@ -60,6 +61,48 @@ extension SongUndoSnapshot {
     }
 }
 
+extension Song {
+    var timing: SongTiming { SongTiming(bpm: bpm, beat: beat) }
+}
+
+extension SongMetadataField {
+    func value(in song: Song) -> String {
+        switch self {
+        case .title: return song.title
+        case .artist: return song.artist
+        case .key: return song.musicalKey ?? ""
+        case .tags: return song.tagsString
+        case .bpm: return String(song.bpm ?? 0)
+        }
+    }
+
+    @discardableResult
+    func write(_ text: String, to song: Song) -> Bool {
+        switch self {
+        case .title:
+            guard text != song.title else { return false }
+            song.title = text
+            song.updatedAt = Date()
+        case .artist:
+            guard text != song.artist else { return false }
+            song.artist = text
+        case .key:
+            let value = text.isEmpty ? nil : text
+            guard value != song.musicalKey else { return false }
+            song.musicalKey = value
+        case .tags:
+            guard text != song.tagsString else { return false }
+            song.tagsString = text
+        case .bpm:
+            guard let number = Self.parsedTempo(text) else { return false }
+            let value = number == 0 ? nil : number
+            guard value != song.bpm else { return false }
+            song.bpm = value
+        }
+        return true
+    }
+}
+
 enum SongUndoApplier {
     static func apply(_ record: SongEditRecord, context: ModelContext) {
         let songs = (try? context.fetch(FetchDescriptor<Song>())) ?? []
@@ -72,6 +115,26 @@ enum SongUndoApplier {
                 if let song = songs.first(where: { $0.id.uuidString == songID }) {
                     context.delete(song)
                 }
+            case .restoreSectionOrder(let songID, let orders):
+                guard let song = songs.first(where: { $0.id == songID }) else { continue }
+                for section in song.sections {
+                    if let order = orders[section.id], section.order != order { section.order = order }
+                }
+                song.updatedAt = Date()
+            case .restoreBeatCount(let songID, let sectionID, let value, let expected):
+                guard let song = songs.first(where: { $0.id == songID }),
+                      let section = song.sections.first(where: { $0.id == sectionID }),
+                      section.beatCount == expected else { continue }
+                section.beatCount = value
+                song.updatedAt = Date()
+            case .restoreMetadata(let id, let field, let value, let expected):
+                guard let song = songs.first(where: { $0.id == id }), field.value(in: song) == expected else { continue }
+                field.write(value, to: song)
+            case .restoreTiming(let id, let value, let expected):
+                guard let song = songs.first(where: { $0.id == id }), song.timing == expected else { continue }
+                song.bpm = value.bpm
+                song.beat = value.beat
+                song.updatedAt = Date()
             case .composer:
                 break
             }
@@ -244,11 +307,20 @@ struct IdeaComposerRestore: Equatable {
 }
 
 final class SongEditUndoCenter: ObservableObject {
+    static let sectionReorderAnimation = Animation.spring(response: 0.4, dampingFraction: 0.85)
     private var stack = SongEditUndoStack()
     private var token: Any?
     private var applying = false
+    private weak var window: NSWindow?
     /// 撤回还没添加的灵感草稿时，面板据此把文字放回去。
     var composerRestore: IdeaComposerRestore?
+
+    private var actionDates: [Date] = []
+
+    private func push(_ record: SongEditRecord) {
+        stack.push(record)
+        actionDates.append(Date())
+    }
 
     var canUndo: Bool { !stack.records.isEmpty }
 
@@ -256,30 +328,78 @@ final class SongEditUndoCenter: ObservableObject {
         guard !applying else { return }
         let changes = songs.map { SongEditChange.restore(.capture($0)) }
         guard !changes.isEmpty else { return }
-        stack.push(SongEditRecord(action: action, changes: changes))
+        push(SongEditRecord(action: action, changes: changes))
     }
 
     /// 登记一份事先拍下的快照。速度和调式要在离开输入框之后撤回，不能拍下已经改过的值。
     func recordRestore(_ action: SongEditAction, snapshot: SongUndoSnapshot) {
         guard !applying else { return }
-        stack.push(SongEditRecord(action: action, changes: [.restore(snapshot)]))
+        push(SongEditRecord(action: action, changes: [.restore(snapshot)]))
     }
 
     func recordCreated(_ action: SongEditAction, songs: [Song]) {
         guard !applying else { return }
         let changes = songs.map { SongEditChange.remove(songID: $0.id.uuidString) }
         guard !changes.isEmpty else { return }
-        stack.push(SongEditRecord(action: action, changes: changes))
+        push(SongEditRecord(action: action, changes: changes))
+    }
+
+    func recordMetadata(song: Song, field: SongMetadataField, before: String) {
+        guard !applying else { return }
+        let after = field.value(in: song)
+        guard after != before else { return }
+        push(SongEditRecord(action: .editSongMetadata, changes: [
+            .restoreMetadata(songID: song.id, field: field, value: before, expected: after)
+        ]))
+    }
+
+    /// 只保存两个节奏字段，避免撤回试拍时覆盖其他编辑或复制整首歌词。
+    @MainActor
+    func saveTiming(_ timing: SongTiming, replacing before: SongTiming, song: Song, context: ModelContext) throws -> Bool {
+        guard !applying, !song.isDeleted, song.modelContext === context,
+              song.timing == before, timing != before else { return false }
+        let date = song.updatedAt
+        song.bpm = timing.bpm
+        song.beat = timing.beat
+        song.updatedAt = Date()
+        do {
+            try context.save()
+        } catch {
+            song.bpm = before.bpm
+            song.beat = before.beat
+            song.updatedAt = date
+            throw error
+        }
+        push(SongEditRecord(action: .editSongBeat, changes: [
+            .restoreTiming(songID: song.id, value: before, expected: timing)
+        ]))
+        return true
+    }
+
+    /// 逐拍连点只记当前段落的旧值，避免每次为整首歌曲及注音制作快照。
+    func setSectionBeatCount(_ value: Int, section: SongSection) {
+        guard !applying, value > 0, value != section.beatCount, let song = section.song else { return }
+        push(SongEditRecord(action: .editSectionBeatCount, changes: [
+            .restoreBeatCount(songID: song.id, sectionID: section.id, value: section.beatCount, expected: value)
+        ]))
+        section.beatCount = value
+        song.updatedAt = Date()
+    }
+
+    func recordSectionOrder(songID: UUID, orders: [UUID: Int]) {
+        guard !applying, !orders.isEmpty else { return }
+        push(SongEditRecord(action: .reorderSections, changes: [.restoreSectionOrder(songID: songID, orders: orders)]))
     }
 
     /// 离开灵感草稿框后记一笔。文字还没写进歌曲。
     func recordComposer(text: String) {
         guard !applying else { return }
-        stack.push(SongEditRecord(action: .editIdeaContent, changes: [.composer(text: text)]))
+        push(SongEditRecord(action: .editIdeaContent, changes: [.composer(text: text)]))
     }
 
     func undo(in context: ModelContext) {
         guard let record = stack.undo() else { return }
+        if !actionDates.isEmpty { actionDates.removeLast() }
         applying = true
         defer { applying = false }
         let modelChanges = record.changes.filter {
@@ -287,7 +407,14 @@ final class SongEditUndoCenter: ObservableObject {
             return true
         }
         if !modelChanges.isEmpty {
-            SongUndoApplier.apply(SongEditRecord(action: record.action, changes: modelChanges), context: context)
+            let apply = {
+                SongUndoApplier.apply(SongEditRecord(action: record.action, changes: modelChanges), context: context)
+            }
+            if record.action == .reorderSections {
+                withAnimation(Self.sectionReorderAnimation, apply)
+            } else {
+                apply()
+            }
             try? context.save()
         }
         if let text = record.changes.compactMap({ change -> String? in
@@ -299,15 +426,26 @@ final class SongEditUndoCenter: ObservableObject {
         }
     }
 
-    func installShortcut(undo: @escaping () -> Void) {
+    func bindShortcut(to window: NSWindow?) { self.window = window }
+
+    func installShortcut(intercept: @escaping (Date, NSTextView?) -> Bool, observeTyping: @escaping (NSTextView) -> Void,
+                         undo: @escaping () -> Void) {
         removeShortcut()
         token = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard let window = self.window, window === (event.window ?? NSApp.keyWindow) else { return event }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            // 物理键 Z。不接管 Command-Shift-Z。
-            guard event.keyCode == 6, flags.contains(.command), !flags.contains(.shift) else { return event }
-            // 文字视图还在这个窗口里才把撤回交给它。收起后第一响应者若已拆掉，不能再向它发消息。
-            if let text = NSApp.keyWindow?.firstResponder as? NSTextView,
-               text.window === NSApp.keyWindow,
+            let text = (window.firstResponder as? NSTextView).flatMap {
+                $0.window === window ? $0 : nil
+            }
+            let isUndo = event.keyCode == 6 && flags.contains(.command) && !flags.contains(.shift)
+            guard isUndo else {
+                if let text, !flags.contains(.command) || [7, 9].contains(event.keyCode) {
+                    observeTyping(text)
+                }
+                return event
+            }
+            if intercept(self.actionDates.last ?? .distantPast, text) { return nil }
+            if let text, (text.window === NSApp.keyWindow || text.window === window),
                text.undoManager?.canUndo == true {
                 return event
             }

@@ -4,14 +4,7 @@
 //       thumb（白色滑块）首次渲染时不会画出，要点击后才出现。改用原生 NSViewRepresentable 包裹
 //       NSSwitch 来确保首次渲染稳定。
 //
-// 关键：NSSwitch 的 thumb 是它自己在 drawRect 画的，需要在 NSSwitch 被加到 view hierarchy 后
-//       显式调 layoutSubtreeIfNeeded + display 才能稳定显示。SwiftUI 在 makeNSView 阶段调用的
-//       layout pass 不会触发 NSSwitch 的 layout，因此用 DispatchQueue.main.async 在下一轮
-//       runloop 强制 layout + display。
-//
-// v1.7.7 Delta: 之前 v1.7.5 Beta 的修复（强制 frame + sizeThatFits）依然不够，用户反馈
-//       "点开设置不显示开关滑块，只有触发设置页面刷新才显示"。这次用 onAppear + 异步 layout
-//       兜底，确保 NSSwitch 在 view tree 稳定后立即 layout 一次。
+// 初次加入窗口后补一次布局，保留首次显示滑块的修复；普通更新交给 NSSwitch 自身动画。
 
 import SwiftUI
 import AppKit
@@ -48,13 +41,6 @@ struct SystemSwitchToggle: NSViewRepresentable {
             nsView.state = targetState
         }
         context.coordinator.parent = self
-        // 每次 updateNSView 都强制 frame + layout + display
-        // 兜底任何漏过去的 layout 场景
-        if abs(nsView.frame.width - 38) > 0.5 || abs(nsView.frame.height - 22) > 0.5 {
-            nsView.frame = NSRect(x: 0, y: 0, width: 38, height: 22)
-            nsView.layoutSubtreeIfNeeded()
-        }
-        nsView.needsDisplay = true
     }
 
     func makeCoordinator() -> Coordinator {

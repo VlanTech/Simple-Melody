@@ -1,4 +1,4 @@
-// 段落放下插入、顶部自动滚动，以及歌词框拒绝段落拖放。编辑器和测试共用这一份。
+// 段落落点、自动滚动速度，以及歌词框拒绝段落拖放。编辑器和测试共用这一份。
 
 import Foundation
 import CoreGraphics
@@ -6,12 +6,6 @@ import CoreGraphics
 enum SectionDragMath {
     /// 段落拖放的专用类型标识。不用纯文本，避免歌词框把段落编号当成歌词插进去。
     static let sectionIDTypeIdentifier = "com.simplemelody.section-id"
-
-    /// 距滚动视图顶边多少点开始自动滚动。
-    static let defaultTopEdgeThreshold: CGFloat = 50
-
-    /// 自动滚动每步的距离（点）。
-    static let defaultScrollDelta: CGFloat = 32
 
     /// 左键拖动超过这一点才算重排，避免和点按放光标打架。
     static let sectionReorderSlop: CGFloat = 4
@@ -63,11 +57,6 @@ enum SectionDragMath {
             }
             return translationX > 0 ? .revealImagine : .revealDelete
         }
-    }
-
-    /// 按下点在文本框里时，这次拖动只选字，不能开始段落重排。
-    static func mapsPressToSectionReorder(inTextBox: Bool) -> Bool {
-        !inTextBox
     }
 
     /// 不按下的双指拖动走滚轮。自然滚动时增量已经跟手指同向，关掉自然滚动时要翻回来。
@@ -128,20 +117,28 @@ enum SectionDragMath {
         return max(1, min(numerator, 12))
     }
 
-    /// 存下来的拍数收成正的整小节。没设过（≤0）算一小节。
+    /// 只有未设置过的段落才借用一小节。手动设置的弱起、尾拍等要按实数显示和播放。
+    static func effectiveSectionBeatCount(stored: Int, meter: String) -> Int {
+        stored > 0 ? stored : sectionBeatsPerBar(meter: meter)
+    }
+
+    /// 仅供生成新拍数时取最近的整小节，不用于读取已有段落。
     static func alignedSectionBeatCount(stored: Int, meter: String) -> Int {
         let step = sectionBeatsPerBar(meter: meter)
         guard stored > 0 else { return step }
-        let bars = max(1, Int((Double(stored) / Double(step)).rounded()))
-        return bars * step
+        let bars = stored / step + (stored % step * 2 >= step ? 1 : 0)
+        return min(max(1, bars), Int.max / step) * step
     }
 
-    /// 加减若干小节，结果仍是整小节，并且至少留一小节。
-    static func steppedSectionBeatCount(stored: Int, meter: String, barDelta: Int) -> Int {
-        let step = sectionBeatsPerBar(meter: meter)
-        let aligned = alignedSectionBeatCount(stored: stored, meter: meter)
-        let bars = max(1, aligned / step + barDelta)
-        return bars * step
+    /// 普通点击按方向到相邻小节边界；⌘ 点击逐拍增减。不足一小节时减号不能反而增加。
+    static func steppedSectionBeatCount(stored: Int, meter: String, barDelta: Int, singleBeat: Bool = false) -> Int {
+        let shown = effectiveSectionBeatCount(stored: stored, meter: meter)
+        guard barDelta != 0 else { return shown }
+        let unit = singleBeat ? 1 : sectionBeatsPerBar(meter: meter)
+        let base = shown / unit + (barDelta < 0 && shown % unit != 0 ? 1 : 0)
+        let (target, overflow) = base.addingReportingOverflow(barDelta)
+        guard !overflow, target <= Int.max / unit else { return shown }
+        return target > 0 ? target * unit : min(shown, unit)
     }
 
     /// 连续拍点落在哪一段。拍点从 0 数，段与段之间不插空拍。越过最后一拍返回空。
@@ -200,9 +197,7 @@ enum SectionDragMath {
 
     /// 写词要对齐的拍数。已经设过就用设过的；没设过时，空词按一小节，有词则向上收到整小节。
     static func lyricBeatTarget(stored: Int, meter: String, lyrics: String) -> Int {
-        if stored > 0 {
-            return alignedSectionBeatCount(stored: stored, meter: meter)
-        }
+        if stored > 0 { return stored }
         let step = sectionBeatsPerBar(meter: meter)
         let units = sungUnits(lyrics)
         guard units > 0 else { return step }
@@ -399,6 +394,56 @@ enum SectionDragMath {
         var rect: CGRect
     }
 
+    struct SectionDropSlot: Equatable {
+        let targetID: UUID
+        let lineY: CGFloat
+        let order: [UUID]
+    }
+
+    /// 行中线划分插入区，相邻两段共享实际间距的中点。
+    /// 源段落两边都等于原顺序，因此不显示可放置判定线。
+    static func sectionDropSlot(
+        at point: CGPoint, rows: [SectionRowBand], orderedIDs: [UUID], sourceID: UUID
+    ) -> SectionDropSlot? {
+        guard let source = orderedIDs.firstIndex(of: sourceID),
+              let rowID = sectionRowID(at: point, rows: rows, slack: 16),
+              let row = rows.first(where: { $0.id == rowID }),
+              let index = orderedIDs.firstIndex(of: rowID) else { return nil }
+        let gap = point.y >= row.rect.midY ? index : index + 1
+        guard gap != source, gap != source + 1 else { return nil }
+
+        let targetID: UUID
+        let lineY: CGFloat
+        if gap == 0 {
+            targetID = row.id
+            lineY = row.rect.maxY
+        } else if gap == orderedIDs.count {
+            targetID = row.id
+            lineY = row.rect.minY
+        } else {
+            let upperID = orderedIDs[gap - 1]
+            let lowerID = orderedIDs[gap]
+            guard let upper = rows.first(where: { $0.id == upperID }),
+                  let lower = rows.first(where: { $0.id == lowerID }) else { return nil }
+            targetID = upper.id
+            lineY = (upper.rect.minY + lower.rect.maxY) / 2
+        }
+        var order = orderedIDs
+        order.remove(at: source)
+        order.insert(sourceID, at: gap > source ? gap - 1 : gap)
+        return SectionDropSlot(targetID: targetID, lineY: lineY, order: order)
+    }
+
+    /// 速度单位为点/秒，朝下为正。窄视口的上下触发区也不会重叠。
+    static func sectionAutoScrollSpeed(pointer: CGPoint, viewport: CGRect) -> CGFloat {
+        guard viewport.contains(pointer) else { return 0 }
+        let edge = min(64, viewport.height / 4)
+        guard edge > 0 else { return 0 }
+        let above = max(0, 1 - (viewport.maxY - pointer.y) / edge)
+        let below = max(0, 1 - (pointer.y - viewport.minY) / edge)
+        return 320 * (below * below - above * above)
+    }
+
     /// 按下或松手落在哪一段。叠在一起时认更矮的框，收起后残留的高框不能把下面的段抢走。
     /// 缝隙仍归更近的一段；只有两边一样近时才认位置更高的那一段。
     static func sectionRowID(
@@ -579,59 +624,7 @@ enum SectionDragMath {
         return previous
     }
 
-    // MARK: 自动滚动边缘（窗口坐标，原点在左下）
-
-    /// 鼠标在滚动视图内，且距顶边小于阈值。两个矩形都是窗口坐标，纵轴向上。
-    static func isInTopAutoScrollEdge(
-        mouseInWindow: CGPoint,
-        scrollViewInWindow: CGRect,
-        threshold: CGFloat
-    ) -> Bool {
-        guard scrollViewInWindow.width > 0, scrollViewInWindow.height > 0, threshold > 0 else {
-            return false
-        }
-        let inX = mouseInWindow.x >= scrollViewInWindow.minX && mouseInWindow.x <= scrollViewInWindow.maxX
-        let inY = mouseInWindow.y >= scrollViewInWindow.minY && mouseInWindow.y <= scrollViewInWindow.maxY
-        guard inX && inY else { return false }
-        let distanceFromTop = scrollViewInWindow.maxY - mouseInWindow.y
-        return distanceFromTop >= 0 && distanceFromTop < threshold
-    }
-
-    /// 向上自动滚动时，裁剪视图下一个原点的纵坐标（露出上方内容）。
-    static func nextScrollOriginY(
-        currentY: CGFloat,
-        isFlipped: Bool,
-        delta: CGFloat,
-        documentHeight: CGFloat,
-        clipHeight: CGFloat
-    ) -> CGFloat {
-        if isFlipped {
-            return max(0, currentY - delta)
-        }
-        let maxY = max(0, documentHeight - clipHeight)
-        return min(maxY, currentY + delta)
-    }
-
-    /// 代理滚动用的上一段下标。已经在最上面时为空。
-    static func previousSectionIndex(currentIndex: Int) -> Int? {
-        guard currentIndex > 0 else { return nil }
-        return currentIndex - 1
-    }
-
-    // MARK: 拖放期间的自动滚动（事件跟踪运行循环）
-
-    enum DragEventKind: Equatable {
-        case leftMouseDragged
-        case leftMouseUp
-        case other
-    }
-
-    enum DragAutoScrollCommand: Equatable {
-        /// 这一帧先滚，再留着定时器，以便鼠标停住时继续滚。
-        case scrollNowAndEnsureTimer
-        case stopTimer
-        case ignore
-    }
+    // MARK: 拖动期间的自动滚动定时器
 
     /// 与系统拖放时的事件跟踪运行循环同名。写成字符串，测试才能不依赖界面框架编译本文件。
     static let eventTrackingRunLoopMode = RunLoop.Mode(rawValue: "NSEventTrackingRunLoopMode")
@@ -639,18 +632,6 @@ enum SectionDragMath {
     /// 自动滚动定时器必须同时加进这些模式。common 含默认模式；
     /// 拖放走的是事件跟踪模式，只登记默认模式的定时器不会触发。
     static let autoScrollTimerRunLoopModes: [RunLoop.Mode] = [.common, eventTrackingRunLoopMode]
-
-    /// 与系统事件监视器同一层调用的决策表。
-    static func commandForDragEvent(kind: DragEventKind, inTopEdge: Bool) -> DragAutoScrollCommand {
-        switch kind {
-        case .leftMouseDragged:
-            return inTopEdge ? .scrollNowAndEnsureTimer : .stopTimer
-        case .leftMouseUp:
-            return .stopTimer
-        case .other:
-            return .ignore
-        }
-    }
 
     /// 在拖放跟踪循环里重复触发的定时器。不用只跑默认模式的定时器。调用方必须作废它。
     @discardableResult

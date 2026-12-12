@@ -5,37 +5,74 @@
 import SwiftUI
 import SwiftData
 import AppKit
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @EnvironmentObject private var themeManager: ThemeManager
+    @EnvironmentObject private var imagineSession: ImagineSession
     @Environment(\.modelContext) private var modelContext
 
     @ObservedObject private var loc = LocalizationManager.shared
-    @ObservedObject private var appSettings = AppSettings.shared
+    @Bindable private var appSettings = AppSettings.shared
 
+    @State private var showMCP = false
+    @FocusState private var mcpEntryFocused: Bool
+    @AccessibilityFocusState private var mcpEntryAccessible: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isBackingUp = false
+    @State private var isRestoring = false
     @State private var apiBaseURL = ""
     @State private var apiModelName = ""
     @State private var apiKeyDraft = ""
     @State private var apiTesting = false
     @State private var apiTestMessage = ""
-    private let apiKeyStore = LLMAPIKeyStore()
+    @State private var apiCredentialsBusy = false
+    @State private var apiCredentialsLoaded = false
+    @State private var apiStorageMessage = ""
+    @State private var apiStorageFailed = false
+    private let apiKeyStore = LLMAPIKeyStore.shared
 
     /// v1.4: 用 OpenWindowAction 打开独立 changelog window
     @Environment(\.openWindow) private var openWindow
 
     @ObservedObject private var updateChecker = UpdateChecker.shared
+    @ObservedObject private var mcpService = MCPService.shared
 
     /// 当前应用版本号（与 AppReleaseMath.displayVersion 同源）
     private let currentVersion = AppReleaseMath.displayVersion
     private let developerName = "Vlan_Tech"
 
     var body: some View {
+        ZStack {
+            generalSettings
+                .opacity(showMCP ? 0 : 1)
+                .disabled(showMCP)
+                .accessibilityHidden(showMCP)
+            if showMCP {
+                MCPSettingsView { setMCPVisible(false) }
+                    .transition(.opacity)
+            }
+        }
+        .onChange(of: showMCP) { _, visible in
+            if !visible {
+                mcpEntryFocused = true
+                mcpEntryAccessible = true
+            }
+        }
+    }
+
+    private func setMCPVisible(_ visible: Bool) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.17)) {
+            showMCP = visible
+        }
+    }
+
+    private var generalSettings: some View {
         VStack(spacing: 0) {
             header
             Divider()
             ScrollView {
-                VStack(spacing: 16) {
+                LazyVStack(spacing: 16) {
                     // ====== 顶部可扩展内容（未来新功能加在这里） ======
 
                     // 主题
@@ -97,10 +134,12 @@ struct SettingsView: View {
                             Text(L("供应商网址"))
                                 .appFont(13, weight: .medium)
                             TextField(L("供应商网址"), text: $apiBaseURL)
+                                .disabled(apiCredentialsBusy)
                                 .textFieldStyle(.roundedBorder)
                             Text(L("模型名"))
                                 .appFont(13, weight: .medium)
                             TextField(L("模型名"), text: $apiModelName)
+                                .disabled(apiCredentialsBusy)
                                 .textFieldStyle(.roundedBorder)
                             Text(L("模型名可以留空"))
                                 .font(.caption)
@@ -109,48 +148,45 @@ struct SettingsView: View {
                             Text(L("API Key"))
                                 .appFont(13, weight: .medium)
                             SecureField(L("API Key"), text: $apiKeyDraft)
+                                .disabled(apiCredentialsBusy)
                                 .textFieldStyle(.roundedBorder)
+                            Text(L("留空保留已保存的 Key；点击清除才会删除"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if !apiCredentialsLoaded {
+                                Button(L("读取已保存的 Key")) {
+                                    Task { await loadAPIPreferences() }
+                                }
+                                .controlSize(.small)
+                                .disabled(apiCredentialsBusy)
+                            }
                             HStack {
                                 Button(L("保存")) {
-                                    apiKeyStore.save(LLMConnection(
-                                        baseURL: apiBaseURL,
-                                        modelName: apiModelName,
-                                        apiKey: apiKeyDraft
-                                    ))
+                                    Task { await saveAPIPreferences() }
                                 }
                                 .buttonStyle(.borderedProminent)
                                 .controlSize(.small)
                                 Button(L("清除")) {
-                                    apiKeyStore.clear()
-                                    apiBaseURL = ""
-                                    apiModelName = ""
-                                    apiKeyDraft = ""
-                                    apiTestMessage = ""
+                                    Task { await clearAPIPreferences() }
                                 }
                                 .controlSize(.small)
                                 Button(L("测试连接")) {
-                                    let connection = LLMConnection(
-                                        baseURL: apiBaseURL,
-                                        modelName: apiModelName,
-                                        apiKey: apiKeyDraft
-                                    )
-                                    guard ImagineAPI.chatRequest(connection: connection, system: "ping", user: "ping") != nil else {
-                                        apiTestMessage = L("请先填写供应商网址和 API Key")
-                                        return
-                                    }
-                                    apiTesting = true
-                                    apiTestMessage = L("正在测试连接")
-                                    Task {
-                                        let outcome = await ImagineAPI.checkLive(connection)
-                                        await MainActor.run {
-                                            apiTesting = false
-                                            apiTestMessage = outcome == .success ? L("连接成功") : L("连接失败")
-                                        }
-                                    }
+                                    Task { await testAPIConnection() }
                                 }
                                 .controlSize(.small)
-                                .disabled(apiTesting)
+                                .disabled(apiTesting || apiCredentialsBusy)
                                 Spacer()
+                            }
+                            .disabled(apiCredentialsBusy)
+                            if !apiStorageMessage.isEmpty {
+                                HStack {
+                                    Text(apiStorageMessage).font(.caption).foregroundStyle(.secondary)
+                                    if apiStorageFailed {
+                                        Button(L("重试")) { Task { await loadAPIPreferences() } }
+                                            .disabled(apiCredentialsBusy)
+                                    }
+                                }
                             }
                             if !apiTestMessage.isEmpty {
                                 Text(apiTestMessage)
@@ -164,6 +200,53 @@ struct SettingsView: View {
                         }
                     }
 
+                    SettingsGroup(title: L("MCP 接入管理"), icon: "link") {
+                        Button {
+                            setMCPVisible(true)
+                        } label: {
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(L("MCP 接入管理"))
+                                        .appFont(13, weight: .medium)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Text(L("mcp.entry.subtitle"))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer(minLength: 8)
+                                HStack(spacing: 5) {
+                                    ZStack {
+                                        if mcpService.listening {
+                                            Circle()
+                                                .fill(Color.green.opacity(0.22))
+                                                .frame(width: 12, height: 12)
+                                        }
+                                        Circle()
+                                            .fill(mcpService.listening ? Color.green : Color.secondary.opacity(0.55))
+                                            .frame(width: 7, height: 7)
+                                    }
+                                    .frame(width: 12, height: 12)
+                                    .accessibilityHidden(true)
+                                    Text(MCPManagementPresenter.status(mcpService.managementSnapshot))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Image(systemName: "chevron.right")
+                                    .imageScale(.small)
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityHidden(true)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .focused($mcpEntryFocused)
+                        .accessibilityFocused($mcpEntryAccessible)
+                        .accessibilityLabel(L("MCP 接入管理") + "，" + MCPManagementPresenter.status(mcpService.managementSnapshot))
+                        .accessibilityIdentifier("mcp-settings-entry")
+                    }
+
                     // 数据管理
                     SettingsGroup(title: L("数据管理"), icon: "externaldrive") {
                         VStack(alignment: .leading, spacing: 10) {
@@ -172,7 +255,7 @@ struct SettingsView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(L("一键备份曲目库"))
                                         .appFont(13, weight: .medium)
-                                    Text(L("备份曲目库（含文件夹结构）"))
+                                    Text(L("完整备份作品、文件夹和回收站"))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -191,7 +274,10 @@ struct SettingsView: View {
                                 }
                                 .buttonStyle(.borderedProminent)
                                 .controlSize(.small)
-                                .disabled(isBackingUp)
+                                .disabled(isBackingUp || isRestoring)
+                                Button(L("恢复备份")) { restoreLibrary() }
+                                    .controlSize(.small)
+                                    .disabled(isBackingUp || isRestoring || (imagineSession.run.map { $0.flight != .idle } ?? false))
                             }
 
                             Divider()
@@ -328,12 +414,88 @@ struct SettingsView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color(NSColor.windowBackgroundColor))
-        .onAppear {
-            let saved = apiKeyStore.current()
-            apiBaseURL = saved.baseURL
-            apiModelName = saved.modelName
+        .onAppear { loadCachedAPIPreferences() }
+    }
+
+    @MainActor
+    private func loadCachedAPIPreferences() {
+        let cached = apiKeyStore.cachedConnection()
+        let saved = cached ?? apiKeyStore.preferences()
+        apiBaseURL = saved.baseURL; apiModelName = saved.modelName; apiKeyDraft = saved.apiKey
+        apiCredentialsLoaded = cached != nil
+    }
+
+    @MainActor
+    private func loadAPIPreferences() async {
+        guard !apiCredentialsBusy else { return }
+        apiCredentialsBusy = true
+        apiCredentialsLoaded = false
+        defer { apiCredentialsBusy = false }
+        do {
+            let saved = try await apiKeyStore.loadAsync()
+            guard !Task.isCancelled else { return }
             apiKeyDraft = saved.apiKey
+            apiCredentialsLoaded = true
+            apiStorageMessage = ""; apiStorageFailed = false
+        } catch {
+            apiStorageMessage = L("钥匙串操作失败，请重试")
+            apiStorageFailed = true
         }
+    }
+
+    @MainActor
+    private func saveAPIPreferences() async {
+        guard !apiCredentialsBusy else { return }
+        apiCredentialsBusy = true
+        let connection = LLMConnection(baseURL: apiBaseURL, modelName: apiModelName, apiKey: apiKeyDraft)
+        defer { apiCredentialsBusy = false }
+        do {
+            if connection.apiKey.isEmpty {
+                apiKeyStore.savePreferences(baseURL: connection.baseURL, modelName: connection.modelName)
+                apiStorageMessage = L("保存成功")
+            } else {
+                try await apiKeyStore.saveAsync(connection)
+                apiCredentialsLoaded = true
+                apiStorageMessage = L("已保存到系统钥匙串")
+            }
+            apiStorageFailed = false
+        } catch {
+            apiStorageMessage = L("钥匙串操作失败，请重试"); apiStorageFailed = false
+        }
+    }
+
+    @MainActor
+    private func clearAPIPreferences() async {
+        guard !apiCredentialsBusy else { return }
+        apiCredentialsBusy = true
+        defer { apiCredentialsBusy = false }
+        do {
+            try await apiKeyStore.clearAsync()
+            apiCredentialsLoaded = true
+            apiBaseURL = ""; apiModelName = ""; apiKeyDraft = ""; apiTestMessage = ""
+            apiStorageMessage = ""; apiStorageFailed = false
+        } catch {
+            apiStorageMessage = L("钥匙串操作失败，请重试"); apiStorageFailed = false
+        }
+    }
+
+    @MainActor
+    private func testAPIConnection() async {
+        guard !apiTesting, !apiCredentialsBusy else { return }
+        apiTesting = true
+        defer { apiTesting = false }
+        if apiKeyDraft.isEmpty {
+            await loadAPIPreferences()
+            guard apiCredentialsLoaded else { return }
+        }
+        let connection = LLMConnection(baseURL: apiBaseURL, modelName: apiModelName, apiKey: apiKeyDraft)
+        guard ImagineAPI.chatRequest(connection: connection, system: "ping", user: "ping") != nil else {
+            apiTestMessage = L("请先填写供应商网址和 API Key")
+            return
+        }
+        apiTestMessage = L("正在测试连接")
+        let outcome = await ImagineAPI.checkLive(connection)
+        apiTestMessage = outcome == .success ? L("连接成功") : L("连接失败")
     }
 
     /// 跟随系统时选中「跟随系统」，而不是它此刻解析出的那种语言。
@@ -515,29 +677,41 @@ struct SettingsView: View {
 
         panel.begin { response in
             guard response == .OK, let folderURL = panel.url else { return }
+            NSApp.keyWindow?.makeFirstResponder(nil)
             isBackingUp = true
 
-            // 关键：先在主线程 fetch（ModelContext 是 main-actor 绑定的）
-            let snapshot = fetchBackupSnapshot()
-            let folderPath = folderURL.path
-
+            let snapshot: SongExporter.LibrarySnapshot
+            do {
+                // 读取关系与渲染文本都在模型所属执行环境完成。
+                snapshot = try fetchBackupSnapshot()
+            } catch {
+                isBackingUp = false
+                let alert = NSAlert()
+                alert.messageText = L("备份部分失败")
+                alert.informativeText = error.localizedDescription
+                alert.alertStyle = .warning
+                alert.addButton(withTitle: L("确定"))
+                alert.runModal()
+                return
+            }
+            let scopedAccess = folderURL.startAccessingSecurityScopedResource()
             DispatchQueue.global(qos: .userInitiated).async {
-                // 后台只处理纯数据（不访问 modelContext）
-                let result = SongExporter.backupLibrary(
-                    rootFolders: snapshot.rootFolders,
-                    rootSongs: snapshot.rootSongs,
-                    to: folderURL
-                )
+                let result = SongExporter.backupLibrary(snapshot, to: folderURL)
                 DispatchQueue.main.async {
+                    if scopedAccess { folderURL.stopAccessingSecurityScopedResource() }
                     isBackingUp = false
                     let alert = NSAlert()
-                    if result.failed.isEmpty {
+                    if result.isComplete {
                         alert.messageText = L("备份完成")
-                        alert.informativeText = L("成功备份 %d 首歌曲到\n%@").localized(with: result.success, folderPath)
+                        alert.informativeText = L("成功备份 %d 首歌曲到\n%@").localized(
+                            with: result.archivedSongCount ?? result.success, result.directoryURL?.path ?? folderURL.path
+                        )
                         alert.alertStyle = .informational
                     } else {
                         alert.messageText = L("备份部分失败")
-                        alert.informativeText = L("成功 %d 首，失败 %d 首").localized(with: result.success, result.failed.count)
+                        let details = result.failures.map { "\($0.relativePath): \($0.message)" }.joined(separator: "\n")
+                        alert.informativeText = L("成功 %d 首，失败 %d 首").localized(with: result.success, result.failedSongCount)
+                            + "\n\n" + details
                         alert.alertStyle = .warning
                     }
                     alert.addButton(withTitle: L("确定"))
@@ -547,15 +721,65 @@ struct SettingsView: View {
         }
     }
 
-    /// 备份快照（主线程 fetch，避免后台访问 ModelContext）
-    private func fetchBackupSnapshot() -> SongExporter.LibrarySnapshot {
+    @MainActor
+    private func restoreLibrary() {
+        guard !MCPWork.shared.isLocked else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false; panel.canChooseFiles = true
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.title = L("恢复备份")
+        panel.message = L("选择完整备份中的 library.smelody-backup.json")
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            isRestoring = true
+            let scoped = url.startAccessingSecurityScopedResource()
+            Task { @MainActor in
+                defer {
+                    isRestoring = false
+                    if scoped { url.stopAccessingSecurityScopedResource() }
+                }
+                do {
+                    let archive = try await Task.detached(priority: .userInitiated) {
+                        try LibraryArchive.decode(Data(contentsOf: url))
+                    }.value
+                    guard !Task.isCancelled, !MCPWork.shared.isLocked else { return }
+                    let confirm = NSAlert()
+                    confirm.messageText = L("恢复曲目库")
+                    confirm.informativeText = L("将恢复 %d 首歌曲并替换当前曲库。替换前会自动保存当前曲库的完整副本。").localized(with: archive.songs.count)
+                    confirm.alertStyle = .warning
+                    confirm.addButton(withTitle: L("取消"))
+                    confirm.addButton(withTitle: L("恢复"))
+                    guard confirm.runModal() == .alertSecondButtonReturn else { return }
+                    NSApp.keyWindow?.makeFirstResponder(nil)
+                    let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                               appropriateFor: nil, create: true)
+                    let result = try archive.restore(in: modelContext,
+                        safetyDirectory: support.appendingPathComponent("SimpleMelody/RestoreSafety", isDirectory: true),
+                        beforeReplacing: { NotificationCenter.default.post(name: .libraryWillRestore, object: nil) })
+                    NotificationCenter.default.post(name: .libraryRestored, object: UUID())
+                    let alert = NSAlert()
+                    alert.messageText = L("恢复完成")
+                    alert.informativeText = L("已恢复 %d 首歌曲。恢复前的曲库副本：\n%@").localized(with: result.songs, result.safetyURL.path)
+                    alert.addButton(withTitle: L("确定")); alert.runModal()
+                } catch {
+                    let alert = NSAlert()
+                    alert.messageText = L("恢复失败")
+                    alert.informativeText = error.localizedDescription
+                    alert.addButton(withTitle: L("确定")); alert.runModal()
+                }
+            }
+        }
+    }
+
+    /// fetch 失败必须向上报告，不能把读取失败当作空曲库备份成功。
+    @MainActor
+    private func fetchBackupSnapshot() throws -> SongExporter.LibrarySnapshot {
         let songsDescriptor = FetchDescriptor<Song>(sortBy: [SortDescriptor(\.sortOrder)])
-        let allSongs = (try? modelContext.fetch(songsDescriptor)) ?? []
+        let allSongs = try modelContext.fetch(songsDescriptor)
         let foldersDescriptor = FetchDescriptor<SongFolder>(sortBy: [SortDescriptor(\.sortOrder)])
-        let allFolders = (try? modelContext.fetch(foldersDescriptor)) ?? []
-        let rootFolders = allFolders.filter { !$0.isSystem }
-        let rootSongs = allSongs.filter { $0.folder == nil }
-        return SongExporter.LibrarySnapshot(rootFolders: rootFolders, rootSongs: rootSongs, allFolders: allFolders, allSongs: allSongs)
+        let allFolders = try modelContext.fetch(foldersDescriptor)
+        return try SongExporter.captureLibrarySnapshot(songs: allSongs, folders: allFolders)
     }
 }
 

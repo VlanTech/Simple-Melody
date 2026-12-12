@@ -40,7 +40,7 @@ final class SongFolder {
 
     /// 排序后的歌曲
     var orderedSongs: [Song] {
-        songs.sorted { $0.sortOrder < $1.sortOrder }
+        Song.inManualOrder(songs)
     }
 
     /// 获取系统回收站

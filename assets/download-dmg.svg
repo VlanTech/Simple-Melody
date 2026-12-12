@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="184" height="46" viewBox="0 0 184 46">
+  <title>下载 macOS 安装包 DMG</title>
+  <rect x=".5" y=".5" width="183" height="45" rx="12" fill="#b9db5e" stroke="#98b747"/>
+  <path d="M27 13v14m-6-6 6 6 6-6M18 28v4h18v-4" stroke="#1d280e" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="108" y="28.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#1d280e">macOS · DMG</text>
+</svg>

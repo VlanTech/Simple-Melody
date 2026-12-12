@@ -4,9 +4,9 @@
 import SwiftUI
 import SwiftData
 import AppKit
-import QuartzCore
 
 struct PronunciationEditorView: View {
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.modelContext) private var context
     @EnvironmentObject private var editUndo: SongEditUndoCenter
     @Bindable var section: SongSection
@@ -36,12 +36,6 @@ struct PronunciationEditorView: View {
     @State private var editingAnnotation: PronunciationAnnotation?
     @State private var editPhonetic: String = ""
     @FocusState private var phoneticFieldFocused: Bool
-
-    /// v1.7.1: 歌词正文 TextEditor 焦点状态
-    @FocusState private var bodyFocused: Bool
-
-    /// v1.7.9 GT3: PassthroughScrollTextEditor 的 isFocused @Binding 用
-    @State private var bodyIsFocused: Bool = false
 
     /// v1.7.9 Test: 歌词 TextEditor 实际高度回传给父 view，让笔记栏底部对齐
     @Binding var lyricsEditorHeight: CGFloat
@@ -137,65 +131,54 @@ struct PronunciationEditorView: View {
         .frame(minHeight: 32)
     }
 
-    /// 原来「正文」和左边图标的位置，改成按小节加减这一段的拍数。
     private var beatCountControl: some View {
         let meter = section.song?.beat ?? ""
-        let shown = SectionDragMath.alignedSectionBeatCount(stored: section.beatCount, meter: meter)
-        let step = SectionDragMath.sectionBeatsPerBar(meter: meter)
-        return HStack(spacing: 2) {
-            Button {
-                stepBeatCount(meter: meter, barDelta: -1)
-            } label: {
-                Image(systemName: "minus")
-                    .imageScale(.small)
-                    .frame(width: 22, height: 22)
-            }
-            .buttonStyle(.plain)
-            .disabled(shown <= step)
-            .help(L("减少一小节"))
-            .accessibilityLabel(L("减少一小节"))
-
-            Text("\(shown)")
-                .appFont(12, weight: .medium)
+        let shown = SectionDragMath.effectiveSectionBeatCount(stored: section.beatCount, meter: meter)
+        return HStack(spacing: 0) {
+            beatStepButton(-1, meter: meter)
+                .disabled(shown <= 1)
+            Text(String(shown))
+                .appFont(13, weight: .semibold)
                 .monospacedDigit()
-                .frame(minWidth: 24)
+                .frame(minWidth: 32, minHeight: 32)
+                .foregroundStyle(.primary)
+                .help(L("段落拍子数") + " · " + L("按住 ⌘ 点击可逐拍增减"))
                 .accessibilityLabel(L("段落拍子数"))
-
-            Button {
-                stepBeatCount(meter: meter, barDelta: 1)
-            } label: {
-                Image(systemName: "plus")
-                    .imageScale(.small)
-                    .frame(width: 22, height: 22)
-            }
-            .buttonStyle(.plain)
-            .help(L("增加一小节"))
-            .accessibilityLabel(L("增加一小节"))
+                .accessibilityValue(String(shown))
+            beatStepButton(1, meter: meter)
+                .disabled(shown == Int.max)
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 2)
-        .background(
-            RoundedRectangle(cornerRadius: 6)
-                .fill(Color.accentColor.opacity(0.12))
-        )
-        .foregroundStyle(Color.accentColor)
-        .help(L("段落拍子数"))
+        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(L("段落拍子数"))
     }
 
-    private func stepBeatCount(meter: String, barDelta: Int) {
-        let next = SectionDragMath.steppedSectionBeatCount(
-            stored: section.beatCount,
-            meter: meter,
-            barDelta: barDelta
-        )
-        guard next != section.beatCount else { return }
-        if let song = section.song {
-            editUndo.record(.editSectionBeatCount, songs: [song])
+    private func beatStepButton(_ delta: Int, meter: String) -> some View {
+        let label = L(delta > 0 ? "增加一小节" : "减少一小节")
+        let hint = L("按住 ⌘ 点击可逐拍增减")
+        return Button {
+            let flags = NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
+            stepBeatCount(meter: meter, delta: delta, singleBeat: flags.contains(.command))
+        } label: {
+            Image(systemName: delta > 0 ? "plus" : "minus")
+                .font(.system(size: 13, weight: .semibold))
+                .frame(width: 36, height: 32)
+                .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
         }
-        section.beatCount = next
-        section.song?.updatedAt = Date()
+        .buttonStyle(.plain)
+        .help(label + " · " + hint)
+        .accessibilityLabel(label)
+        .accessibilityHint(hint)
+    }
+
+    private func stepBeatCount(meter: String, delta: Int, singleBeat: Bool) {
+        guard isEnabled else { return }
+        let next = SectionDragMath.steppedSectionBeatCount(
+            stored: section.beatCount, meter: meter, barDelta: delta, singleBeat: singleBeat
+        )
+        guard next != SectionDragMath.effectiveSectionBeatCount(stored: section.beatCount, meter: meter) else { return }
+        editUndo.setSectionBeatCount(next, section: section)
     }
 
     private func recordRuby() {
@@ -211,7 +194,11 @@ struct PronunciationEditorView: View {
         // 解决：点击空白区域聚焦 + 文字顶格 + 回车换行正常 + 高度随内容自适应
         PassthroughScrollTextEditor(
             text: $section.body,
-            isFocused: $bodyIsFocused,
+            // 预览跳转只请求一次原生焦点，不再让 SwiftUI 和 NSTextView 各维护一个焦点。
+            isFocused: Binding(
+                get: { focusBodyOnNextSectionChange && activeSectionID == section.id },
+                set: { if activeSectionID == section.id { focusBodyOnNextSectionChange = $0 } }
+            ),
             fontSize: 16,
             minHeight: 120,
             rubyAnnotations: rubySpans,
@@ -254,16 +241,6 @@ struct PronunciationEditorView: View {
                     Color.clear.preference(key: LyricsEditorHeightKey.self, value: proxy.size.height)
                 }
             )
-            // v1.7.1: 双击预览跳转时激活计数器 +1 → 触发 TextEditor 获得焦点
-            .focused($bodyFocused)
-            // v1.7.2 + v1.7.9 Delta+: 只有"我刚刚被设为激活"的那一段才聚焦；只有用户主动行为（点击段落/歌词预览双击）才聚焦
-            // 切歌属于系统行为，不会触发 focusBodyOnNextSectionChange=true → 不聚焦光标
-            .onChange(of: activeSectionID) { oldValue, newValue in
-                if oldValue != section.id && newValue == section.id && focusBodyOnNextSectionChange {
-                    bodyFocused = true
-                    focusBodyOnNextSectionChange = false  // 用完即清零（防止下次系统切歌误聚焦）
-                }
-            }
     }
 
     private var editingRubyRange: NSRange? {
@@ -403,6 +380,7 @@ struct PronunciationEditorView: View {
                 }
                 .tint(.red)
                 Button(L("保存")) {
+                    guard isEnabled else { return }
                     recordRuby()
                     anno.phonetic = editPhonetic
                     anno.isAutoGenerated = false
@@ -410,7 +388,7 @@ struct PronunciationEditorView: View {
                     editingAnnotation = nil
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(editPhonetic.isEmpty)
+                .disabled(!isEnabled || editPhonetic.isEmpty)
             }
         }
         .padding(16)
@@ -463,6 +441,7 @@ struct PronunciationEditorView: View {
     }
 
     private func saveNewAnnotation() {
+        guard isEnabled else { return }
         guard !newPhonetic.isEmpty, !newOriginal.isEmpty else { return }
         recordRuby()
         // 检查该位置是否已有注音
@@ -500,6 +479,7 @@ struct PronunciationEditorView: View {
     }
 
     private func deleteAnnotation(_ anno: PronunciationAnnotation) {
+        guard isEnabled else { return }
         let title = anno.original
         let message = L("将删除注音") + "「\(anno.phonetic) → \(anno.original)」"
         guard DeleteConfirmator.confirm(title: title, message: message) else { return }
@@ -549,6 +529,7 @@ struct PronunciationEditorView: View {
     }
 
     private func deleteAllAnnotations() {
+        guard isEnabled else { return }
         let count = section.annotations.count
         guard count > 0 else { return }
         let message = L("将删除 %d 条注音").localized(with: count)
@@ -567,19 +548,33 @@ struct PronunciationEditorView: View {
 final class PassthroughScrollView: NSScrollView {
     /// v1.7.9 Delta+: 编辑器最小高度（外部注入，替代硬编码 120）
     var minEditorHeight: CGFloat = 120
+    var onViewportWidthChange: ((CGFloat) -> Void)?
+    private(set) var lastViewportWidth: CGFloat?
+
+    override func layout() {
+        super.layout()
+        // 测量实际落下的宽度；SwiftUI 的试探宽度不能改动正在显示的文字容器。
+        let width = contentSize.width
+        guard width.isFinite, width > 1, width != lastViewportWidth else { return }
+        lastViewportWidth = width
+        onViewportWidthChange?(width)
+    }
 
     override func scrollWheel(with event: NSEvent) {
         // v1.7.9 Beta+ 修复: 沿视图树向上找外层 NSScrollView，转发滚轮让外层真的滚动
         forwardScrollWheelToOuterScrollView(event: event, from: self)
     }
 
-    // v1.7.9 Delta+: 跟随 documentView 的 intrinsicContentSize，让 SwiftUI 撑开高度
+    // SwiftUI 外框消费实际滚动宽度下回传的高度。试探固有尺寸时无需测正文。
     override var intrinsicContentSize: NSSize {
-        guard let docView = documentView else {
-            return NSSize(width: NSView.noIntrinsicMetric, height: minEditorHeight)
-        }
-        return NSSize(width: NSView.noIntrinsicMetric, height: max(docView.intrinsicContentSize.height, minEditorHeight))
+        NSSize(width: NSView.noIntrinsicMetric, height: minEditorHeight)
     }
+}
+
+private func editorContentHeight(in container: NSTextContainer, verticalInset: CGFloat, minimum: CGFloat) -> CGFloat {
+    guard let layout = container.layoutManager else { return minimum }
+    layout.ensureLayout(for: container)
+    return max(layout.usedRect(for: container).height + verticalInset * 2 + 8, minimum)
 }
 
 /// 在正文上方绘制注音。系统文本框自己不会画这段注音属性。
@@ -770,26 +765,101 @@ final class LyricsRubyLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     }
 }
 
+/// 插入线不拦截鼠标，让 AppKit 继续处理点击、拖选和输入法。
+private final class LyricsInsertionIndicator: NSTextInsertionIndicator {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 /// v1.7.9 Beta+: 自定义 NSTextView，重写 scrollWheel 把滚轮事件转发到外层 NSScrollView
 final class PassthroughTextView: NSTextView {
     /// v1.7.9 Delta+: 编辑器最小高度（外部注入，替代硬编码 120）
     var minEditorHeight: CGFloat = 120
     var rubySpans: [LyricsRubySpan] = []
-    var editingRubyRange: NSRange?
+    var editingRubyRange: NSRange? {
+        didSet {
+            if editingRubyRange != oldValue { scheduleCaretUpdate() }
+        }
+    }
     var onRubyEdit: ((LyricsRubySpan) -> Void)?
     var onRubyDelete: ((LyricsRubySpan) -> Void)?
     var onSelectedRange: ((NSRange) -> Void)?
     /// 歌词编辑结束后统一回报（范围 + 替换文本），用于同步注音范围。
     /// 只在编辑事务之外被调用，见 shouldChangeText / flushPendingEdits。
     var onTextEdits: (([(range: NSRange, replacement: String)], String) -> Void)?
-    /// 离开窗口前由协调器收尾这次编辑。只在拆掉时调用。
+    /// 仅在 SwiftUI 最终拆掉编辑器时收尾，临时换父视图仍保留协调器。
     var onPrepareForRemoval: (() -> Void)?
     private let editingUndoManager = UndoManager()
     private var isRetiring = false
+    private struct MeasurementKey: Equatable {
+        var width: CGFloat
+        var inset: NSSize
+        var minimum: CGFloat
+        var fontSize: CGFloat
+    }
+    private var measuredKey: MeasurementKey?
+    private var measuredHeight: CGFloat = 0
+    private weak var measuredStorage: NSTextStorage?
+    private var storageObserver: NSObjectProtocol?
+
+    deinit {
+        if let storageObserver { NotificationCenter.default.removeObserver(storageObserver) }
+    }
+
+    private func observeMeasurementChanges() {
+        guard measuredStorage !== textStorage else { return }
+        if let storageObserver { NotificationCenter.default.removeObserver(storageObserver) }
+        measuredStorage = textStorage
+        measuredKey = nil
+        guard let storage = textStorage else { return }
+        storageObserver = NotificationCenter.default.addObserver(
+            forName: NSTextStorage.didProcessEditingNotification, object: storage, queue: nil
+        ) { [weak self] _ in
+            // 包括等长替换、外部写回、IME 和注音属性变化，不在这里触发 SwiftUI 更新。
+            self?.measuredKey = nil
+        }
+    }
+
+    private func measuredContentHeight() -> CGFloat {
+        observeMeasurementChanges()
+        guard let layoutManager, let textContainer else { return minEditorHeight }
+        let key = MeasurementKey(
+            width: textContainer.containerSize.width, inset: textContainerInset,
+            minimum: minEditorHeight,
+            fontSize: (layoutManager as? LyricsRubyLayoutManager)?.fontSize ?? font?.pointSize ?? 16
+        )
+        if measuredKey == key { return measuredHeight }
+        let height = editorContentHeight(in: textContainer, verticalInset: textContainerInset.height, minimum: minEditorHeight)
+        measuredKey = key
+        measuredHeight = height
+        return height
+    }
+    private(set) var interactionLocked = false
+
+    /// SwiftUI 的命中测试不能阻断已取得第一响应者的键盘输入，原生层也必须只读。
+    func setInteractionLocked(_ locked: Bool) {
+        guard interactionLocked != locked else { return }
+        if locked {
+            if hasMarkedText() { unmarkText() }
+            flushPendingEdits()
+            if window?.firstResponder === self { window?.makeFirstResponder(nil) }
+            breakUndoCoalescing()
+        }
+        interactionLocked = locked
+        isEditable = !locked
+        scheduleCaretUpdate()
+    }
+
+    override var acceptsFirstResponder: Bool { !interactionLocked && super.acceptsFirstResponder }
+
+    override func keyDown(with event: NSEvent) {
+        guard !interactionLocked else { return }
+        super.keyDown(with: event)
+    }
     private var menuSpan: LyricsRubySpan?
     private var pointerTracking: NSTrackingArea?
-    private var isSyncingCaret = false
-    private var lastIndicatorFrame: NSRect = .null
+    private var caret: LyricsInsertionIndicator?
+    private var caretUpdateScheduled = false
+    private weak var suspendedFocusWindow: NSWindow?
 
     override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
         super.init(frame: frameRect, textContainer: container)
@@ -805,16 +875,68 @@ final class PassthroughTextView: NSTextView {
     override var undoManager: UndoManager? { editingUndoManager }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if newWindow == nil, window != nil {
-            prepareForRemoval()
+        if let window, newWindow !== window {
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: window)
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: window)
+            // 重新挂载、调整面板时也会暂时移出窗口。此处销毁 delegate 会让
+            // 重新挂回的同一实例既没有光标，又无法再将输入写回绑定。
+            if window.firstResponder === self {
+                if newWindow == nil && !isRetiring { suspendedFocusWindow = window }
+                window.makeFirstResponder(nil)
+            }
+            hideCaret()
+            // 离开窗口即结束本次原生编辑，避免独立撤回栈继续持有已摘下的视图。
+            // 保留 delegate、绑定与 allowsUndo，重新挂载后仍能开始新的编辑事务。
+            breakUndoCoalescing()
+            editingUndoManager.removeAllActions()
+            clearWindowUndo(window)
         }
         super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window {
+            if suspendedFocusWindow === window, !isRetiring, isEditable, window.isKeyWindow,
+               window.firstResponder == nil || window.firstResponder === window {
+                window.makeFirstResponder(self)
+            }
+            suspendedFocusWindow = nil
+            NotificationCenter.default.addObserver(self, selector: #selector(keyWindowChanged),
+                                                   name: NSWindow.didBecomeKeyNotification, object: window)
+            NotificationCenter.default.addObserver(self, selector: #selector(keyWindowChanged),
+                                                   name: NSWindow.didResignKeyNotification, object: window)
+        }
+        scheduleCaretUpdate()
+    }
+
+    @objc private func keyWindowChanged(_ notification: Notification) {
+        scheduleCaretUpdate()
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { scheduleCaretUpdate(enteringFocus: true) }
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let accepted = super.resignFirstResponder()
+        if accepted { hideCaret() }
+        return accepted
+    }
+
+    override func layout() {
+        super.layout()
+        scheduleCaretUpdate()
     }
 
     /// 拆掉前交还第一响应者，并清掉还指向这个视图的撤回。
     func prepareForRemoval() {
         guard !isRetiring else { return }
         isRetiring = true
+        caret?.removeFromSuperview()
+        caret = nil
         onPrepareForRemoval?()
         onPrepareForRemoval = nil
         onRubyEdit = nil
@@ -822,14 +944,17 @@ final class PassthroughTextView: NSTextView {
         onSelectedRange = nil
         onTextEdits = nil
         breakUndoCoalescing()
-        let host = window ?? NSApp.keyWindow
-        if let host, host.firstResponder === self {
-            host.makeFirstResponder(nil)
+        if let window {
+            if window.firstResponder === self { window.makeFirstResponder(nil) }
+            clearWindowUndo(window)
         }
         allowsUndo = false
         delegate = nil
         editingUndoManager.removeAllActions()
-        if let windowUndo = host?.undoManager, windowUndo !== editingUndoManager {
+    }
+
+    private func clearWindowUndo(_ host: NSWindow) {
+        if let windowUndo = host.undoManager, windowUndo !== editingUndoManager {
             windowUndo.removeAllActions(withTarget: self)
             if let storage = textStorage {
                 windowUndo.removeAllActions(withTarget: storage)
@@ -838,6 +963,7 @@ final class PassthroughTextView: NSTextView {
     }
 
     override func paste(_ sender: Any?) {
+        guard !interactionLocked else { return }
         pasteAsPlainText(sender)
     }
 
@@ -853,277 +979,91 @@ final class PassthroughTextView: NSTextView {
             guard let self, !self.isRetiring, self.selectedRange() == reported else { return }
             self.onSelectedRange?(reported)
         }
-        if !isRetiring {
-            shrinkSystemCaretToKanji(animated: !flag)
+        scheduleCaretUpdate()
+    }
+
+    // 注音行由我们提供正文位置，闪烁和输入时的暂停交给系统。禁止另画一条满行高的光标。
+    override var shouldDrawInsertionPoint: Bool { false }
+
+    private func hideCaret() {
+        if let caret, caret.displayMode != .hidden { caret.displayMode = .hidden }
+    }
+
+    private func scheduleCaretUpdate(enteringFocus: Bool = false) {
+        guard !isRetiring, !caretUpdateScheduled,
+              enteringFocus || caret?.displayMode == .automatic || window?.firstResponder === self else { return }
+        caretUpdateScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.caretUpdateScheduled = false
+            self.updateCaret()
         }
     }
 
-    private var rubyExtraHeight: CGFloat {
-        guard let layout = layoutManager as? LyricsRubyLayoutManager else { return 0 }
-        return LyricsRubyMath.extraLineHeight(fontSize: layout.fontSize)
-    }
-
-    private var rubyBaseLineHeight: CGFloat {
-        LyricsRubyMath.baseLineHeight(font: font ?? .systemFont(ofSize: 16))
-    }
-
-    private func lineHasRuby(_ charRange: NSRange) -> Bool {
-        rubySpans.contains { NSIntersectionRange($0.nsRange, charRange).length > 0 }
-    }
-
-    private func invalidateCaret(at rect: NSRect) {
-        guard !rect.isNull, !rect.isInfinite, rect.width > 0 || rect.height > 0 else { return }
-        setNeedsDisplay(rect.insetBy(dx: -4, dy: -4))
-    }
-
-    private func kanjiCaretRect(from proposed: NSRect = .zero, at charIndex: Int? = nil) -> NSRect {
-        let extra = rubyExtraHeight
-        let base = rubyBaseLineHeight
-        let origin = textContainerOrigin
-        let size = (layoutManager as? LyricsRubyLayoutManager)?.fontSize ?? font?.pointSize ?? 16
-        guard let layout = layoutManager as? LyricsRubyLayoutManager,
-              let container = textContainer else {
-            let fragment = proposed.isEmpty
-                ? NSRect(x: origin.x + 5, y: origin.y, width: 1, height: base)
-                : proposed
-            return LyricsRubyMath.insertionRect(
-                fragment: fragment,
-                extraRubyHeight: extra,
-                baseLineHeight: base,
-                lineHasRuby: !rubySpans.isEmpty,
-                fontSize: size
-            )
-        }
-        let storageLen = textStorage?.length ?? 0
-        let index = charIndex ?? selectedRange().location
-        if layout.numberOfGlyphs == 0 || storageLen == 0 {
-            let fragment = NSRect(
-                x: origin.x + 5,
-                y: origin.y,
-                width: 1,
-                height: rubySpans.isEmpty ? base : extra + base
-            )
-            return LyricsRubyMath.insertionRect(
-                fragment: fragment,
-                extraRubyHeight: extra,
-                baseLineHeight: base,
-                lineHasRuby: !rubySpans.isEmpty,
-                fontSize: layout.fontSize
-            )
-        }
-        let atEnd = index >= storageLen
-        let afterNewline = index > 0 && index <= storageLen
-            && ((textStorage?.string as NSString?)?.character(at: index - 1) ?? 0) == 10
-        if afterNewline {
-            // 回车另起一行后，光标应在「下一行的行首」，而不是上一行末尾。
-            // 上一行末尾的字符是换行符，按常规路径会把换行符映射到上一行最后
-            // 一个可见字形，光标就画到上一行末尾去了。
-            if index >= storageLen {
-                // 文本以换行结尾：光标落在 extra 空行的行首
-                let extraRect = layout.extraLineFragmentRect
-                if !extraRect.isNull, extraRect.height > 0 {
-                    // extra 行矩形不含 lineFragmentPadding，补上它才能与
-                    // AppKit 自己的光标 x 对齐（否则被裁剪掉，光标「消失」）
-                    let padding = container.lineFragmentPadding
-                    let fragment = NSRect(
-                        x: extraRect.minX + padding + origin.x,
-                        y: extraRect.minY + origin.y,
-                        width: max(proposed.width, 1),
-                        height: extraRect.height
-                    )
-                    return LyricsRubyMath.insertionRect(
-                        fragment: fragment,
-                        extraRubyHeight: extra,
-                        baseLineHeight: base,
-                        lineHasRuby: false,
-                        fontSize: layout.fontSize
-                    )
-                }
-            } else {
-                // 换行后的下一行（可能非空）：用字符边界定位到那一行的行首
-                let boundary = layout.glyphRange(
-                    forCharacterRange: NSRange(location: index, length: 0),
-                    actualCharacterRange: nil
-                )
-                if boundary.location < layout.numberOfGlyphs {
-                    var lineRange = NSRange()
-                    let lineRect = layout.lineFragmentRect(forGlyphAt: boundary.location, effectiveRange: &lineRange)
-                    let charRange = layout.characterRange(forGlyphRange: lineRange, actualGlyphRange: nil)
-                    // 行矩形同样不含 lineFragmentPadding，行首 x 必须补上，
-                    // 否则与 AppKit 光标错开 5pt，被裁剪到不可见
-                    let padding = container.lineFragmentPadding
-                    let fragment = NSRect(
-                        x: lineRect.minX + padding + origin.x,
-                        y: lineRect.minY + origin.y,
-                        width: max(proposed.width, 1),
-                        height: lineRect.height
-                    )
-                    return LyricsRubyMath.insertionRect(
-                        fragment: fragment,
-                        extraRubyHeight: extra,
-                        baseLineHeight: base,
-                        lineHasRuby: lineHasRuby(charRange),
-                        fontSize: layout.fontSize
-                    )
-                }
-            }
-            // 边界信息拿不到时退回常规路径
-        }
-        let clamped = min(max(index, 0), storageLen - 1)
-        let glyphIndex = layout.glyphIndexForCharacter(at: clamped)
-        guard glyphIndex < layout.numberOfGlyphs else {
-            let fragment = proposed.isEmpty
-                ? NSRect(
-                    x: origin.x + 5,
-                    y: origin.y,
-                    width: 1,
-                    height: rubySpans.isEmpty ? base : extra + base
-                )
-                : proposed
-            return LyricsRubyMath.insertionRect(
-                fragment: fragment,
-                extraRubyHeight: extra,
-                baseLineHeight: base,
-                lineHasRuby: !rubySpans.isEmpty,
-                fontSize: layout.fontSize
-            )
-        }
-        var lineRange = NSRange()
-        let lineRect = layout.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: &lineRange)
-        let charRange = layout.characterRange(forGlyphRange: lineRange, actualGlyphRange: nil)
-        let hasRuby = lineHasRuby(charRange)
-        let loc = layout.location(forGlyphAt: glyphIndex)
-        var x = lineRect.minX + loc.x + origin.x
-        if atEnd {
-            let box = layout.boundingRect(
-                forGlyphRange: NSRange(location: glyphIndex, length: 1),
-                in: container
-            )
-            x = box.maxX + origin.x
-        }
-        let fragment = NSRect(
-            x: x,
-            y: lineRect.minY + origin.y,
-            width: max(proposed.width, 1),
-            height: lineRect.height
-        )
-        return LyricsRubyMath.insertionRect(
-            fragment: fragment,
-            extraRubyHeight: extra,
-            baseLineHeight: base,
-            lineHasRuby: hasRuby,
-            fontSize: layout.fontSize
-        )
-    }
-
-    override var shouldDrawInsertionPoint: Bool {
-        // 必须保留系统对第一响应者和关键窗口的判断。放弃焦点后若仍返回真，
-        // 插入点指示器会活着回调放弃焦点，直到栈保护触发崩溃。
-        if isRetiring { return super.shouldDrawInsertionPoint }
-        let result = editingRubyRange == nil && super.shouldDrawInsertionPoint
-        return result
-    }
-
-    override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
-        if isRetiring { return }
-        // 只留系统插入点，画在汉字带上。
-        // 不要自绘一条（会叠在透明文字层上，变成第二条）。指示器已经存在时不要再调父类，
-        // 父类那条细线会在改字号时残留。不要隐藏指示器，隐藏会递归进放弃焦点。
-        // 系统还没建指示器时，在汉字框上调父类，系统光标才会出现。
-        let placed = kanjiCaretRect(from: rect)
-        if insertionIndicatorViews().isEmpty {
-            super.drawInsertionPoint(in: placed, color: LyricsRubyMath.caretColor, turnedOn: flag)
-        }
-        shrinkSystemCaretToKanji(using: placed, animated: true)
-    }
-
-    override func updateInsertionPointStateAndRestartTimer(_ restartFlag: Bool) {
-        if isRetiring {
-            super.updateInsertionPointStateAndRestartTimer(restartFlag)
+    private func updateCaret() {
+        let selection = selectedRange()
+        guard !isRetiring, !interactionLocked, editingRubyRange == nil, isEditable,
+              let window, window.isKeyWindow, window.firstResponder === self,
+              selectedRanges.count == 1, selection.length == 0,
+              let storage = textStorage, selection.location <= storage.length else {
+            hideCaret()
             return
         }
-        if isSyncingCaret {
-            // 重入时不要调父类：指示器会回到整段行高（注音加汉字）上，并且递归。
-            return
-        }
-        isSyncingCaret = true
-        super.updateInsertionPointStateAndRestartTimer(restartFlag)
-        shrinkSystemCaretToKanji(animated: true)
-        isSyncingCaret = false
-    }
 
-    /// 把系统光标放到汉字带上，颜色和粗细与搜索框一致。
-    /// 不要再加第二个插入点指示器，也不要切换显示模式或隐藏，
-    /// 那些会重新进入放弃焦点并把栈打爆。
-    private func shrinkSystemCaretToKanji(using rect: NSRect? = nil, animated: Bool = true) {
-        insertionPointColor = LyricsRubyMath.caretColor
-        guard shouldDrawInsertionPoint else { return }
-        let placed = rect ?? kanjiCaretRect()
-        let slide = animated
-            && !lastIndicatorFrame.isNull
-            && LyricsRubyMath.shouldAnimateCaretMove(from: lastIndicatorFrame, to: placed)
-        if !lastIndicatorFrame.isNull, lastIndicatorFrame != placed {
-            invalidateCaret(at: lastIndicatorFrame)
+        // 使用 NSTextInputClient 的插入边界。字形包围盒可能含字形外延、换行空白和整段行宽。
+        var screenRect = firstRect(forCharacterRange: selection, actualRange: nil)
+        if screenRect.height <= 0, selection.location < storage.length {
+            let start = (storage.string as NSString).rangeOfComposedCharacterSequence(at: selection.location).location
+            screenRect = firstRect(forCharacterRange: NSRange(location: start, length: 0), actualRange: nil)
         }
-        invalidateCaret(at: placed)
-        for view in insertionIndicatorViews() {
-            placeIndicator(view, frameInTextView: placed, animated: slide)
+        if screenRect.height <= 0, let textContainer {
+            layoutManager?.ensureLayout(for: textContainer)
+            screenRect = firstRect(forCharacterRange: selection, actualRange: nil)
         }
-        lastIndicatorFrame = placed
-    }
-
-    private func placeIndicator(_ view: NSView, frameInTextView placed: NSRect, animated: Bool) {
-        if let indicator = view as? NSTextInsertionIndicator {
-            indicator.color = LyricsRubyMath.caretColor
-        }
-        let target: NSRect
-        if view.superview === self {
-            target = placed
-        } else if let parent = view.superview {
-            target = parent.convert(placed, from: self)
-            if parent === superview, parent.subviews.last !== view {
-                parent.addSubview(view, positioned: .above, relativeTo: self)
-            }
+        // TextKit 在排版中途可能暂时不给出坐标，等下一次 layout 再定位。
+        guard screenRect.height > 0 else { return }
+        let line = convert(window.convertFromScreen(screenRect), from: nil)
+        let frame = caretFrame(in: line, characterIndex: selection.location, scale: window.backingScaleFactor)
+        let indicator: LyricsInsertionIndicator
+        if let caret {
+            indicator = caret
         } else {
-            target = placed
+            indicator = LyricsInsertionIndicator(frame: frame)
+            indicator.color = LyricsRubyMath.caretColor
+            indicator.automaticModeOptions.insert(.showWhileTracking)
+            indicator.setAccessibilityElement(false)
+            caret = indicator
         }
-        applyCaretFrame(view, target: target, animated: animated)
+        if indicator.superview !== self { addSubview(indicator) }
+        if indicator.frame != frame { indicator.frame = frame }
+        if indicator.displayMode != .automatic { indicator.displayMode = .automatic }
     }
 
-    private func applyCaretFrame(_ view: NSView, target: NSRect, animated: Bool) {
-        if view.frame == target { return }
-        NSAnimationContext.runAnimationGroup { context in
-            if animated {
-                context.duration = LyricsRubyMath.caretMoveDuration
-                context.timingFunction = CAMediaTimingFunction(name: .linear)
-                context.allowsImplicitAnimation = true
-                view.animator().frame = target
-            } else {
-                context.duration = 0
-                view.frame = target
-            }
-        }
-    }
-
-    private func insertionIndicatorViews() -> [NSView] {
-        var found: [NSView] = []
-        let root: NSView = enclosingScrollView ?? superview ?? self
-        var stack: [NSView] = [root]
-        var index = 0
-        while index < stack.count {
-            let view = stack[index]
-            index += 1
-            for sub in view.subviews {
-                if sub is NSTextInsertionIndicator {
-                    if !found.contains(where: { $0 === sub }) {
-                        found.append(sub)
-                    }
-                } else {
-                    stack.append(sub)
+    private func caretFrame(in line: NSRect, characterIndex: Int, scale: CGFloat) -> NSRect {
+        var frame = line
+        if !rubySpans.isEmpty, let layout = layoutManager as? LyricsRubyLayoutManager,
+           let storage = textStorage, storage.length > 0 {
+            let glyphIndex = layout.glyphIndexForCharacter(at: min(characterIndex, storage.length - 1))
+            if glyphIndex < layout.numberOfGlyphs {
+                var lineGlyphs = NSRange()
+                let fragment = layout.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: &lineGlyphs)
+                let chars = layout.characterRange(forGlyphRange: lineGlyphs, actualGlyphRange: nil)
+                let localY = line.minY - textContainerOrigin.y
+                if localY >= fragment.minY - 0.5, localY < fragment.maxY - 0.5,
+                   rubySpans.contains(where: { NSIntersectionRange($0.nsRange, chars).length > 0 }) {
+                    // 使用已排好的注音行片段，避免把空白尾行当成上一行的注音带。
+                    frame.origin.y = fragment.minY + textContainerOrigin.y
+                    frame.size.height = fragment.height
+                    frame = LyricsRubyMath.caretRect(
+                        from: frame,
+                        extraRubyHeight: LyricsRubyMath.extraLineHeight(fontSize: layout.fontSize),
+                        baseLineHeight: LyricsRubyMath.baseLineHeight(font: font ?? .systemFont(ofSize: layout.fontSize)),
+                        lineHasRuby: true
+                    )
                 }
             }
         }
-        return found
+        return LyricsRubyMath.alignCaret(frame, scale: scale)
     }
 
     override func updateTrackingAreas() {
@@ -1216,6 +1156,7 @@ final class PassthroughTextView: NSTextView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard !interactionLocked else { return }
         if let span = tappableRubySpan(at: convert(event.locationInWindow, from: nil)) {
             window?.makeFirstResponder(nil)
             onRubyEdit?(span)
@@ -1235,6 +1176,7 @@ final class PassthroughTextView: NSTextView {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
+        guard !interactionLocked else { return nil }
         guard let span = tappableRubySpan(at: convert(event.locationInWindow, from: nil)) else {
             return super.menu(for: event)
         }
@@ -1265,13 +1207,7 @@ final class PassthroughTextView: NSTextView {
 
     // v1.7.9 Delta+: 高度自适应——按内容撑开（最小值由外部 minEditorHeight 决定）
     override var intrinsicContentSize: NSSize {
-        guard let layoutManager = layoutManager, let textContainer = textContainer else {
-            return NSSize(width: NSView.noIntrinsicMetric, height: minEditorHeight)
-        }
-        layoutManager.ensureLayout(for: textContainer)
-        let usedHeight = layoutManager.usedRect(for: textContainer).height
-        let total = usedHeight + textContainerInset.height * 2 + 8  // 8 = 上下 padding 4
-        return NSSize(width: NSView.noIntrinsicMetric, height: max(total, minEditorHeight))
+        NSSize(width: NSView.noIntrinsicMetric, height: measuredContentHeight())
     }
 
     override func didChangeText() {
@@ -1283,6 +1219,7 @@ final class PassthroughTextView: NSTextView {
 
     /// 输入法组词更新不触发 didChangeText，这里补上同样的当帧重算
     override func setMarkedText(_ string: Any?, selectedRange: NSRange, replacementRange: NSRange) {
+        guard !interactionLocked else { return }
         // 父类签名是 Any!/Any，直接传 Any? 会触发「隐式从 Any? 转 Any」的
         // 编译告警；输入系统实际不会传 nil，空串兜底不改变行为。
         super.setMarkedText(string ?? "", selectedRange: selectedRange, replacementRange: replacementRange)
@@ -1296,12 +1233,19 @@ final class PassthroughTextView: NSTextView {
     private var flushScheduled = false
 
     override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
+        guard !interactionLocked else { return false }
+        #if !SMELODY_XCTEST
+        guard !MCPWork.shared.isLocked else { return false }
+        #endif
         // 拖放编号有时不走拖放回调，而在这里才变成要插入的字符串。
         if let replacementString, SectionDragMath.isSectionIDPayload(replacementString) {
             return false
         }
         let allowed = super.shouldChangeText(in: affectedCharRange, replacementString: replacementString)
         if allowed {
+            #if !SMELODY_XCTEST
+            MCPWork.shared.willEditText(self)
+            #endif
             pendingEdits.append((affectedCharRange, replacementString ?? "", string))
             if !flushScheduled {
                 flushScheduled = true
@@ -1311,7 +1255,7 @@ final class PassthroughTextView: NSTextView {
         return allowed
     }
 
-    private func flushPendingEdits() {
+    func flushPendingEdits() {
         flushScheduled = false
         guard !pendingEdits.isEmpty else { return }
         let edits = pendingEdits
@@ -1336,20 +1280,21 @@ final class PassthroughTextView: NSTextView {
         guard let layoutManager, let textContainer else { return }
         layoutManager.ensureLayout(for: textContainer)
         window?.invalidateCursorRects(for: self)
-        if !lastIndicatorFrame.isNull {
-            invalidateCaret(at: lastIndicatorFrame)
-        }
-        shrinkSystemCaretToKanji(animated: false)
+        scheduleCaretUpdate()
     }
 
     func fittedHeight(forWidth width: CGFloat) -> CGFloat {
+        guard width.isFinite, width > 1 else { return measuredContentHeight() }
         let inset = textContainerInset.width * 2
-        textContainer?.containerSize = NSSize(
+        let size = NSSize(
             width: max(width - inset, 1),
             height: CGFloat.greatestFiniteMagnitude
         )
-        relayoutForContent()
-        return intrinsicContentSize.height
+        if textContainer?.containerSize != size {
+            textContainer?.containerSize = size
+            scheduleCaretUpdate()
+        }
+        return measuredContentHeight()
     }
 
     // 进入、移动、准备放下、真正写下之前都问同一份判定。编号可能晚一点才变成字符串。
@@ -1476,6 +1421,7 @@ struct PassthroughScrollTextEditor: View {
     var requestedSelection: Binding<NSRange?> = .constant(nil)
     var onEditingSessionEnd: (String) -> Void = { _ in }
     var dropsFieldUndoOnSessionEnd: Bool = false
+    var sizesInLayout: Bool = false
     @State private var boxHeight: CGFloat = 120
 
     private var resolvedFontSize: CGFloat {
@@ -1497,7 +1443,7 @@ struct PassthroughScrollTextEditor: View {
             requestedSelection: requestedSelection,
             onEditingSessionEnd: onEditingSessionEnd,
             dropsFieldUndoOnSessionEnd: dropsFieldUndoOnSessionEnd,
-            onFittedHeight: { h, animated in
+            onFittedHeight: sizesInLayout ? nil : { h, animated in
                 let target = max(minHeight, h)
                 guard abs(target - boxHeight) > 1 else { return }
                 if animated {
@@ -1513,23 +1459,24 @@ struct PassthroughScrollTextEditor: View {
                 }
             }
         )
-        .frame(height: max(boxHeight, minHeight), alignment: .top)
+        .frame(height: sizesInLayout ? nil : max(boxHeight, minHeight), alignment: .top)
         .clipped()
         .onChange(of: minHeight) { _, newMin in
-            if boxHeight < newMin {
+            if !sizesInLayout && boxHeight < newMin {
                 withAnimation(.easeInOut(duration: 0.2)) {
                     boxHeight = newMin
                 }
             }
         }
         .onAppear {
-            if boxHeight < minHeight { boxHeight = minHeight }
+            if !sizesInLayout && boxHeight < minHeight { boxHeight = minHeight }
         }
     }
 }
 
 /// v1.7.9 Beta+: NSViewRepresentable 包装 NSTextView，禁用内部垂直滚动，让滚轮穿透
 private struct PassthroughScrollTextEditorNS: NSViewRepresentable {
+    @Environment(\.isEnabled) private var isEnabled
     @Binding var text: String
     @Binding var isFocused: Bool
     var fontSize: CGFloat = 16
@@ -1543,7 +1490,7 @@ private struct PassthroughScrollTextEditorNS: NSViewRepresentable {
     var requestedSelection: Binding<NSRange?> = .constant(nil)
     var onEditingSessionEnd: (String) -> Void = { _ in }
     var dropsFieldUndoOnSessionEnd: Bool = false
-    var onFittedHeight: (CGFloat, Bool) -> Void
+    var onFittedHeight: ((CGFloat, Bool) -> Void)?
 
     func makeNSView(context: Context) -> NSScrollView {
         // 用自定义 PassthroughScrollView（禁用垂直滚动）
@@ -1584,7 +1531,6 @@ private struct PassthroughScrollTextEditorNS: NSViewRepresentable {
             .foregroundColor: NSColor.labelColor,
         ]
         textView.textColor = .labelColor
-        textView.insertionPointColor = LyricsRubyMath.caretColor
         textView.backgroundColor = .clear
         textView.drawsBackground = false
         textView.isRichText = true
@@ -1592,6 +1538,7 @@ private struct PassthroughScrollTextEditorNS: NSViewRepresentable {
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.allowsUndo = true
         textView.isEditable = true
+        textView.setInteractionLocked(!isEnabled)
         textView.isSelectable = true
         textView.delegate = context.coordinator
         let extraTop = LyricsRubyMath.extraTopInset(fontSize: fontSize, hasRuby: !rubyAnnotations.isEmpty)
@@ -1603,16 +1550,31 @@ private struct PassthroughScrollTextEditorNS: NSViewRepresentable {
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.containerSize = NSSize(width: 200, height: CGFloat.greatestFiniteMagnitude)
-        // 用文字视图当前的字符串（组词期间比绑定新），属性重建才与文本同帧
-        applyRuby(to: textView, lyrics: textView.string, font: resolvedFont, coordinator: context.coordinator)
+        // 首次挂载直接写入带注音的正文，避免先排版空文本再重设整段属性。
+        applyRuby(to: textView, lyrics: text, font: resolvedFont, coordinator: context.coordinator)
         context.coordinator.textViewRef = textView
 
         scrollView.documentView = textView
+        if onFittedHeight == nil {
+            // 共享文字存储，独立计算 SwiftUI 提议宽度下的排版。试探尺寸不会移动可见的文字。
+            let sizingLayout = LyricsRubyLayoutManager()
+            let sizingContainer = NSTextContainer()
+            sizingContainer.lineFragmentPadding = container.lineFragmentPadding
+            storage.addLayoutManager(sizingLayout)
+            sizingLayout.addTextContainer(sizingContainer)
+            context.coordinator.sizingContainer = sizingContainer
+        } else {
+            scrollView.onViewportWidthChange = { [weak textView, weak coordinator = context.coordinator] width in
+                guard let textView, let coordinator, !coordinator.retired else { return }
+                coordinator.enqueueHeight(textView.fittedHeight(forWidth: width), animated: false)
+            }
+        }
         return scrollView
     }
 
     static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
         coordinator.retired = true
+        (scrollView as? PassthroughScrollView)?.onViewportWidthChange = nil
         (scrollView.documentView as? PassthroughTextView)?.prepareForRemoval()
     }
 
@@ -1621,7 +1583,10 @@ private struct PassthroughScrollTextEditorNS: NSViewRepresentable {
         context.coordinator.onEditingSessionEnd = onEditingSessionEnd
         context.coordinator.dropsFieldUndoOnSessionEnd = dropsFieldUndoOnSessionEnd
         guard let textView = scrollView.documentView as? NSTextView else { return }
+        let minimum = NSSize(width: 0, height: minHeight)
+        let heightInputsChanged = textView.minSize != minimum || textView.font?.pointSize != fontSize
         if let passthrough = textView as? PassthroughTextView {
+            passthrough.setInteractionLocked(!isEnabled)
             passthrough.minEditorHeight = minHeight
             passthrough.rubySpans = rubyAnnotations
             passthrough.editingRubyRange = editingRubyRange
@@ -1633,20 +1598,23 @@ private struct PassthroughScrollTextEditorNS: NSViewRepresentable {
         if let passthroughScroll = scrollView as? PassthroughScrollView {
             passthroughScroll.minEditorHeight = minHeight
         }
-        if let layout = textView.layoutManager as? LyricsRubyLayoutManager {
+        if let layout = textView.layoutManager as? LyricsRubyLayoutManager, layout.fontSize != fontSize {
             layout.fontSize = fontSize
         }
-        textView.minSize = NSSize(width: 0, height: minHeight)
+        if textView.minSize != minimum { textView.minSize = minimum }
         let resolvedFont = NSFont.systemFont(ofSize: fontSize)
-        textView.font = resolvedFont
-        textView.insertionPointColor = LyricsRubyMath.caretColor
-        textView.typingAttributes = [
-            .font: resolvedFont,
-            .foregroundColor: NSColor.labelColor,
-        ]
+        // 相同字体和边距的 setter 也会使 AppKit 文字布局失效，动画中不要反复写。
+        if textView.font != resolvedFont { textView.font = resolvedFont }
+        if textView.typingAttributes[.font] as? NSFont != resolvedFont {
+            textView.typingAttributes[.font] = resolvedFont
+        }
+        if textView.typingAttributes[.foregroundColor] as? NSColor != NSColor.labelColor {
+            textView.typingAttributes[.foregroundColor] = NSColor.labelColor
+        }
         let extraTop = LyricsRubyMath.extraTopInset(fontSize: fontSize, hasRuby: !rubyAnnotations.isEmpty)
-        textView.textContainerInset = NSSize(width: 8, height: 6 + extraTop)
-        let width = scrollView.bounds.width > 1 ? scrollView.bounds.width : (textView.bounds.width)
+        let inset = NSSize(width: 8, height: 6 + extraTop)
+        if textView.textContainerInset != inset { textView.textContainerInset = inset }
+        let width = (scrollView as? PassthroughScrollView)?.lastViewportWidth
         let textChanged = textView.string != text
         // 输入法组词（标记文本）期间绑定不会跟着更新，此刻绝不能拿绑定覆盖
         // 文字视图：会毁掉标记文本并把光标重置到句子末尾。
@@ -1660,37 +1628,39 @@ private struct PassthroughScrollTextEditorNS: NSViewRepresentable {
             undo?.enableUndoRegistration()
         }
         // 用文字视图当前的字符串（组词期间比绑定新），属性重建才与文本同帧
-        applyRuby(to: textView, lyrics: textView.string, font: resolvedFont, coordinator: context.coordinator)
-        applySelectionHighlight(to: textView)
+        let rubyChanged = applyRuby(to: textView, lyrics: textView.string, font: resolvedFont, coordinator: context.coordinator)
+        applySelectionHighlight(to: textView, coordinator: context.coordinator)
         applyRequestedSelection(to: textView)
-        if let passthrough = textView as? PassthroughTextView {
-            let fitted = passthrough.fittedHeight(forWidth: max(width, 1))
-            let animated = textChanged
-            DispatchQueue.main.async { [weak coordinator = context.coordinator] in
-                guard let coordinator, !coordinator.retired else { return }
-                coordinator.reportHeight(fitted, animated: animated)
-            }
+        if onFittedHeight != nil, let width, width == scrollView.contentSize.width,
+           rubyChanged || heightInputsChanged, let passthrough = textView as? PassthroughTextView {
+            context.coordinator.enqueueHeight(passthrough.fittedHeight(forWidth: width), animated: textChanged)
         }
-        if isFocused, textView.window?.firstResponder != textView {
+        if isEnabled, isFocused {
+            let request = $isFocused
             DispatchQueue.main.async { [weak textView, weak coordinator = context.coordinator] in
-                guard let textView, let coordinator, !coordinator.retired else { return }
-                textView.window?.makeFirstResponder(textView)
+                guard let textView, let coordinator, !coordinator.retired, request.wrappedValue,
+                      textView.isEditable, let window = textView.window,
+                      (textView as? PassthroughTextView)?.interactionLocked != true else { return }
+                request.wrappedValue = false
+                if window.firstResponder !== textView { window.makeFirstResponder(textView) }
             }
         }
     }
 
-    private func rubySignature(lyrics: String, fontSize: CGFloat) -> String {
-        let parts = rubyAnnotations.map { "\($0.rangeStart):\($0.rangeLength):\($0.phonetic)" }.joined(separator: "|")
-        let edit = editingRubyRange.map { "\($0.location):\($0.length)" } ?? ""
-        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? "d" : "l"
-        return "\(lyrics)\u{1e}\(parts)\u{1e}\(fontSize)\u{1e}\(edit)\u{1e}\(dark)"
+    struct RubySignature: Equatable {
+        let lyrics: String
+        let annotations: [LyricsRubySpan]
+        let fontSize: CGFloat
+        let editingRange: NSRange?
+        let dark: Bool
     }
 
-    private func applyRuby(to textView: NSTextView, lyrics: String, font: NSFont, coordinator: Coordinator) {
-        let signature = rubySignature(lyrics: lyrics, fontSize: font.pointSize)
-        if coordinator.lastRubySignature == signature { return }
-        guard let storage = textView.textStorage else { return }
+    @discardableResult
+    private func applyRuby(to textView: NSTextView, lyrics: String, font: NSFont, coordinator: Coordinator) -> Bool {
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let signature = RubySignature(lyrics: lyrics, annotations: rubyAnnotations, fontSize: font.pointSize,
+                                      editingRange: editingRubyRange, dark: dark)
+        guard coordinator.lastRubySignature != signature, let storage = textView.textStorage else { return false }
         let attributed = LyricsRubyMath.attributedString(
             lyrics: lyrics,
             annotations: rubyAnnotations,
@@ -1736,11 +1706,16 @@ private struct PassthroughScrollTextEditorNS: NSViewRepresentable {
             textView.selectedRanges = clipped
         }
         coordinator.lastRubySignature = signature
+        return true
     }
 
-    private func applySelectionHighlight(to textView: NSTextView) {
+    private func applySelectionHighlight(to textView: NSTextView, coordinator: Coordinator) {
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        if editingRubyRange != nil {
+        let hasRubyEdit = editingRubyRange != nil
+        guard coordinator.selectionHighlight?.dark != dark ||
+              coordinator.selectionHighlight?.editing != hasRubyEdit else { return }
+        coordinator.selectionHighlight = (dark, hasRubyEdit)
+        if hasRubyEdit {
             let fill = LyricsRubyMath.editingHighlightColor(dark: dark)
             textView.selectedTextAttributes = [
                 .backgroundColor: fill,
@@ -1780,15 +1755,19 @@ private struct PassthroughScrollTextEditorNS: NSViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
         let width = proposal.width ?? nsView.bounds.width
-        let height = proposal.height ?? minHeight
-        if !context.coordinator.retired, width > 1, let textView = nsView.documentView as? PassthroughTextView {
-            textView.minEditorHeight = minHeight
-            let fitted = textView.fittedHeight(forWidth: width)
-            DispatchQueue.main.async { [weak coordinator = context.coordinator] in
-                guard let coordinator, !coordinator.retired else { return }
-                coordinator.reportHeight(fitted, animated: false)
+        if let container = context.coordinator.sizingContainer {
+            guard width.isFinite, width > 1, let textView = nsView.documentView as? NSTextView else { return nil }
+            let inset = textView.textContainerInset
+            let size = NSSize(width: max(width - inset.width * 2, 1), height: .greatestFiniteMagnitude)
+            if container.containerSize != size { container.containerSize = size }
+            if let layout = container.layoutManager as? LyricsRubyLayoutManager, layout.fontSize != fontSize {
+                layout.fontSize = fontSize
             }
+            return CGSize(width: width, height: editorContentHeight(in: container, verticalInset: inset.height, minimum: minHeight))
         }
+        let height = proposal.height ?? minHeight
+        // 外层 frame 已指定高度。此阶段仅回答尺寸，不重排正文、不排队修改高度。
+        // 实际宽度变化由 PassthroughScrollView.layout 在落下尺寸后测量。
         return CGSize(width: width, height: max(height, minHeight))
     }
 
@@ -1803,18 +1782,22 @@ private struct PassthroughScrollTextEditorNS: NSViewRepresentable {
 
     class Coordinator: NSObject, NSTextViewDelegate {
         var text: Binding<String>
-        var onFittedHeight: (CGFloat, Bool) -> Void
+        let onFittedHeight: ((CGFloat, Bool) -> Void)?
         var onEditingSessionEnd: (String) -> Void
         var dropsFieldUndoOnSessionEnd: Bool
         weak var textViewRef: NSTextView?
-        var lastRubySignature: String = ""
+        var sizingContainer: NSTextContainer?
+        var lastRubySignature: RubySignature?
+        var selectionHighlight: (dark: Bool, editing: Bool)?
         var retired = false
         private var sessionBaseline: String?
         private var lastReported: CGFloat = 0
+        private var queuedHeight: (height: CGFloat, animated: Bool)?
+        private var heightReportScheduled = false
 
         init(
             text: Binding<String>,
-            onFittedHeight: @escaping (CGFloat, Bool) -> Void,
+            onFittedHeight: ((CGFloat, Bool) -> Void)?,
             onEditingSessionEnd: @escaping (String) -> Void,
             dropsFieldUndoOnSessionEnd: Bool
         ) {
@@ -1828,7 +1811,21 @@ private struct PassthroughScrollTextEditorNS: NSViewRepresentable {
             guard !retired else { return }
             guard abs(height - lastReported) > 1 else { return }
             lastReported = height
-            onFittedHeight(height, animated)
+            onFittedHeight?(height, animated)
+        }
+
+        func enqueueHeight(_ height: CGFloat, animated: Bool) {
+            guard !retired else { return }
+            queuedHeight = (height, animated || (queuedHeight?.animated ?? false))
+            guard !heightReportScheduled else { return }
+            heightReportScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.heightReportScheduled = false
+                guard !self.retired, let value = self.queuedHeight else { return }
+                self.queuedHeight = nil
+                self.reportHeight(value.height, animated: value.animated)
+            }
         }
 
         /// 这次聚焦开始时的文字。收起或离开输入后用来记一笔歌曲撤回。
@@ -1864,7 +1861,7 @@ private struct PassthroughScrollTextEditorNS: NSViewRepresentable {
             if text.wrappedValue != textView.string {
                 text.wrappedValue = textView.string
             }
-            if let passthrough = textView as? PassthroughTextView {
+            if onFittedHeight != nil, let passthrough = textView as? PassthroughTextView {
                 let width = max(textView.bounds.width, 1)
                 reportHeight(passthrough.fittedHeight(forWidth: width), animated: false)
             }

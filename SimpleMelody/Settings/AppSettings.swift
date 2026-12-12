@@ -1,42 +1,48 @@
 // 应用偏好设置（用 UserDefaults 持久化）
 
 import Foundation
-import Combine
+import Observation
 
-/// 应用偏好设置（ObservableObject 便于 SwiftUI 绑定）
-final class AppSettings: ObservableObject {
+/// 属性级观察：普通开关不会让只使用字号的应用根层和歌词编辑器刷新。
+@Observable
+final class AppSettings {
     static let shared = AppSettings()
+    @ObservationIgnored private let defaults: UserDefaults
 
     /// 删除歌曲/段落/灵感前的确认弹窗（默认开）
-    @Published var confirmBeforeDelete: Bool {
+    var confirmBeforeDelete: Bool {
         didSet {
-            UserDefaults.standard.set(confirmBeforeDelete, forKey: Key.confirmDelete)
+            guard confirmBeforeDelete != oldValue else { return }
+            defaults.set(confirmBeforeDelete, forKey: Key.confirmDelete)
         }
     }
 
     /// 启动时静默检查 GitHub 版本（默认开；新版本才弹窗）
-    @Published var autoCheckUpdates: Bool {
+    var autoCheckUpdates: Bool {
         didSet {
-            UserDefaults.standard.set(autoCheckUpdates, forKey: Key.autoCheckUpdates)
+            guard autoCheckUpdates != oldValue else { return }
+            defaults.set(autoCheckUpdates, forKey: Key.autoCheckUpdates)
         }
     }
 
     /// 歌词预览段落下方小字：笔记（默认）、译文或注音
-    @Published var previewCaptionSource: PreviewCaptionSource {
+    var previewCaptionSource: PreviewCaptionSource {
         didSet {
-            UserDefaults.standard.set(previewCaptionSource.rawValue, forKey: Key.previewCaption)
+            guard previewCaptionSource != oldValue else { return }
+            defaults.set(previewCaptionSource.rawValue, forKey: Key.previewCaption)
         }
     }
 
     /// 界面字号比例。1 为当前默认，滑块范围见 AppFontMetrics。
-    @Published var fontScale: Double {
+    var fontScale: Double {
         didSet {
             let clamped = Double(AppFontMetrics.clamp(CGFloat(fontScale)))
             if abs(fontScale - clamped) > 0.0001 {
                 fontScale = clamped
                 return
             }
-            UserDefaults.standard.set(clamped, forKey: Key.fontScale)
+            guard fontScale != oldValue else { return }
+            defaults.set(clamped, forKey: Key.fontScale)
         }
     }
 
@@ -47,28 +53,29 @@ final class AppSettings: ObservableObject {
         static let fontScale = "app.settings.fontScale"
     }
 
-    private init() {
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         // 默认开。如果 UserDefaults 里有就用 UserDefaults 的值。
-        if UserDefaults.standard.object(forKey: Key.confirmDelete) == nil {
+        if defaults.object(forKey: Key.confirmDelete) == nil {
             self.confirmBeforeDelete = true
         } else {
-            self.confirmBeforeDelete = UserDefaults.standard.bool(forKey: Key.confirmDelete)
+            self.confirmBeforeDelete = defaults.bool(forKey: Key.confirmDelete)
         }
-        if UserDefaults.standard.object(forKey: Key.autoCheckUpdates) == nil {
+        if defaults.object(forKey: Key.autoCheckUpdates) == nil {
             self.autoCheckUpdates = true
         } else {
-            self.autoCheckUpdates = UserDefaults.standard.bool(forKey: Key.autoCheckUpdates)
+            self.autoCheckUpdates = defaults.bool(forKey: Key.autoCheckUpdates)
         }
-        if let raw = UserDefaults.standard.string(forKey: Key.previewCaption),
+        if let raw = defaults.string(forKey: Key.previewCaption),
            let source = PreviewCaptionSource(rawValue: raw) {
             self.previewCaptionSource = source
         } else {
             self.previewCaptionSource = .notes
         }
-        if UserDefaults.standard.object(forKey: Key.fontScale) == nil {
+        if defaults.object(forKey: Key.fontScale) == nil {
             self.fontScale = Double(AppFontMetrics.defaultScale)
         } else {
-            self.fontScale = Double(AppFontMetrics.clamp(CGFloat(UserDefaults.standard.double(forKey: Key.fontScale))))
+            self.fontScale = Double(AppFontMetrics.clamp(CGFloat(defaults.double(forKey: Key.fontScale))))
         }
     }
 }

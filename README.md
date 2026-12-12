@@ -1,72 +1,79 @@
 <p align="center">
-  <img src="docs/app-icon.png" width="128" height="128" alt="Simple Melody">
+  <img src="docs/app-icon.png" width="104" height="104" alt="">
 </p>
 
 <h1 align="center">Simple Melody</h1>
+<p align="center"><strong>在 Mac 上写下一句，跟着节拍唱一遍。</strong></p>
+<p align="center">按主歌和副歌整理歌词，把读音写在字上方，把灵感留在手边。</p>
 
 <p align="center">
-  专为歌词创作设计的 macOS 原生应用 · SwiftUI · Apple Silicon
+  <a href="https://github.com/VlanTech/Simple-Melody/releases/download/v1.8.6/SimpleMelody-1.8.6.dmg"><img src="assets/download-dmg.svg" height="46" alt="下载 macOS 安装包 DMG"></a>
+  &nbsp;
+  <a href="https://github.com/VlanTech/Simple-Melody/releases/download/v1.8.6/SimpleMelody-1.8.6.zip"><img src="assets/download-zip.svg" height="46" alt="下载 ZIP"></a>
 </p>
-
 <p align="center">
-  <a href="https://github.com/VlanTech/Simple-Melody/releases/latest"><img src="https://img.shields.io/github/v/release/VlanTech/Simple-Melody?style=flat-square&label=latest" alt="latest release"></a>
-  <img src="https://img.shields.io/badge/macOS-14%2B%20Sonoma-black?style=flat-square" alt="macOS 14+">
-  <img src="https://img.shields.io/badge/arch-Apple%20Silicon-blue?style=flat-square" alt="Apple Silicon">
-  <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT">
+  macOS 14+ · Apple Silicon 和 Intel · <a href="https://github.com/VlanTech/Simple-Melody/releases/tag/v1.8.6">1.8.6 更新说明</a> · <a href="#安装与校验">安装与校验</a>
 </p>
 
-<br>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/v1.8.6/editor-dark.png">
+  <img src="assets/v1.8.6/editor-light.png" alt="《沿海慢车》的创作窗口。左边切换曲目，中间写主歌与副歌，右边记下车轮声和木吉他的编曲想法。">
+</picture>
 
-# 下载最新版 · v1.8.5
+## 从一段副歌开始
 
-<p align="center">
-  <a href="https://github.com/VlanTech/Simple-Melody/releases/download/v1.8.5/SimpleMelody-1.8.5.dmg">
-    <img src="https://img.shields.io/badge/⬇%20下载%20SimpleMelody--1.8.5.dmg-0A84FF?style=for-the-badge&logo=apple&logoColor=white" alt="Download SimpleMelody-1.8.5.dmg">
-  </a>
-</p>
+> 再慢一点吧，沿海的慢车<br>
+> 让这一站的晚霞多停一刻
 
-<p align="center">
-  <b>推荐：</b>
-  <a href="https://github.com/VlanTech/Simple-Melody/releases/download/v1.8.5/SimpleMelody-1.8.5.dmg"><code>SimpleMelody-1.8.5.dmg</code></a>
-  （约 5.9 MB）
-  &nbsp;·&nbsp;
-  <a href="https://github.com/VlanTech/Simple-Melody/releases/latest">GitHub Releases</a>
-  &nbsp;·&nbsp;
-  <a href="https://github.com/VlanTech/Simple-Melody/releases/download/v1.8.5/SimpleMelody-1.8.5.zip">备用 ZIP</a>
-</p>
+下载 [《沿海慢车》示例歌词](https://raw.githubusercontent.com/VlanTech/Simple-Melody/v1.8.6/samples/沿海慢车.smelody.txt)，在左下角点「导入歌曲」，就能打开图里的两段歌词和三条创作笔记。
 
-仓库根目录也放了同一份安装包，方便直接点开：
+**先听听这句话有多长。** 展开歌曲信息，点 **4/4 · 92 BPM**。跟着旋律连点「Tap 测速」，或点数字输入速度。点圆圈可以切换强拍、弱拍和静音。收起浮窗，节拍会继续响。试到合适的速度，再点「保存到歌曲」写入速度和拍号。
 
-- [`SimpleMelody-1.8.5.dmg`](./SimpleMelody-1.8.5.dmg)
-- [`SimpleMelody-1.8.5.zip`](./SimpleMelody-1.8.5.zip)
+![节拍器的深色界面，可以逐拍调整重音、修改速度和拍号、选择细分与音色](assets/v1.8.6/metronome.png)
 
-安装：打开 `.dmg`，把 `Simple Melody.app` 拖进「应用程序」。
+**让副歌早一拍进来。** 按住 <kbd>⌘</kbd>，点主歌拍数旁的 **−**，把 16 拍改为 15 拍。松开 Command，再点 **+** 就会对齐到 16 拍，点 **−** 则回到 12 拍。点「跟段」听一遍衔接。
 
-> 当前安装包**未公证**。若 Gatekeeper 拦截，在 Finder 里对 App **右键 → 打开**，或到「系统设置 → 隐私与安全性」允许这次打开。
+**保留另一种写法。** 在右栏记下备选句和编曲想法。按住 <kbd>⌘</kbd> 点击「笔记」「译文」或折叠按钮，能一次展开或收起全曲对应的内容。写日语歌词时，还可以给同一个汉字在不同位置标上不同读音。[查看日语示例](samples/桜の約束.smelody.txt)
 
-**系统要求**：macOS 14 Sonoma 或更高 · Apple Silicon（M1 / M2 / M3 / M4+）
+## 把作品带走
 
----
+| 你要做的事 | 使用方式 |
+| --- | --- |
+| 发一首歌给合作者 | 导出 `.smelody.txt`，可选择正文、译文、注音、笔记、灵感和段落拍数。导入后会创建新曲目。 |
+| 换一台 Mac 或保留完整曲库 | 使用完整曲库备份。恢复会替换当前曲库，包含文件夹和回收站。详见[文本与备份格式](docs/v1.8.6/TEXT_AND_BACKUP_FORMATS.md)。 |
+| 把歌词交给创作工具 | 可导出[词炼成](skills/smelody-lyric-create/SKILL.md)和[曲炼成](skills/smelody-music-create/SKILL.md)指南，里面有格式和示例。 |
 
-## 这是什么
+曲库保存在本机。写词、打拍、导入和导出都无需配置模型。使用 Imagine 时，请求内容会发送给你配置的模型服务，API Key 存放在 macOS 钥匙串。
 
-Simple Melody 不是 DAW，也不是富文本编辑器。它是给「一个写词的人」用的：左边收纳曲目，中间是正文 + 段落标记 + 读音注音，右边是灵感 / 歌词预览 / 设置。数据全部存在本机，跟随系统主题。
+<details>
+<summary><strong>接入 IDE 和 MCP 客户端</strong></summary>
 
-## 功能
+在「设置 → MCP 接入管理」手动启用 MCP。所有接入的本机客户端共用同一套权限，无需逐个配对。启用前请先核对曲库访问范围和写入权限。客户端无法读取或修改 API Key、模型端点或 MCP 总开关。
 
-- **曲目库**：搜索、排序、文件夹、拖拽 / 右键上下移、多选删除
-- **段落系统**：12 种预设（Intro / Verse / Pre-Chorus / Chorus / …）+ 自定义段落；折叠、笔记、译文、复制
-- **读音标注**：汉字上方小字假名；手动添加，或用 Imagine 给日语歌词注音（自动注音已弃用）
-- **灵感与设定**：灵感 / 设定 / 背景 / 备注，独立于歌词正文，导出时不会混进去
-- **歌词预览**（笔记为整段小字；译文按行配对）、**节拍器**、深浅色主题、启动检查更新
-- **Imagine**：导出旁处理整首歌。段落上长按右键拖动，或触控板双指拖动（不必按下）：向右打开这一段的 Imagine，向左打开删除。翻译 / 创意 / 注音，接入自备大模型。创意写日语词时默认注音
-- **设置**：右边栏打开。字体大小只改文字、窗口不变；主窗口启动铺满屏幕
-- **技能炼成**：从 App 内导出「词炼成 / 曲炼成」Skill，交给能处理文件的模型使用
-- **六语界面**：简体中文 / 繁體中文 / English / 日本語 / 한국어 / Español
+[连接配置与权限说明](SimpleMelody/Resources/MCP_CONNECT.md) · [工具与写作流程](SimpleMelody/Resources/HarnessWorkflow.md)
 
-## 从源码构建
+</details>
 
-需要 Xcode 16+。
+## 安装与校验
+
+两个下载包包含同一份通用应用，任选其一。打开 [DMG](https://github.com/VlanTech/Simple-Melody/releases/download/v1.8.6/SimpleMelody-1.8.6.dmg)，把 SimpleMelody 拖入「应用程序」。使用 [ZIP](https://github.com/VlanTech/Simple-Melody/releases/download/v1.8.6/SimpleMelody-1.8.6.zip) 时先解压再拖入。升级前建议先备份曲库。
+
+> **首次打开**　本版采用本地签名，未经 Apple 公证，macOS 可能提示无法验证开发者。请先确认下载来源并核对文件校验值。
+
+<details>
+<summary><strong>1.8.6 · SHA-256 校验值</strong></summary>
+
+在下载目录打开终端，执行 `shasum -a 256 SimpleMelody-1.8.6.dmg`。下载 ZIP 时将后缀改为 `.zip`。
+
+```text
+390e21da71e4fd72ec290b427c1c9e91886ac7bb7e9f101a82fa0162f133892f  SimpleMelody-1.8.6.dmg
+bfb10f0f8f658d5e15c61a7307aec1a83a62e78e3c6eaca857896d53a0b3f8bd  SimpleMelody-1.8.6.zip
+```
+
+</details>
+
+<details>
+<summary><strong>从源码运行与测试</strong></summary>
 
 ```bash
 git clone https://github.com/VlanTech/Simple-Melody.git
@@ -74,67 +81,10 @@ cd Simple-Melody
 open SimpleMelody.xcodeproj
 ```
 
-按 `⌘R` 运行。或命令行：
+在 Xcode 选择 SimpleMelody 方案，按 ⌘R 运行，按 ⌘U 执行测试。自行构建的应用与正式版使用同一标识，试用前请备份曲库。
 
-```bash
-xcodebuild -project SimpleMelody.xcodeproj \
-           -scheme SimpleMelody \
-           -configuration Release \
-           -derivedDataPath build \
-           build
+</details>
 
-open build/Build/Products/Release/SimpleMelody.app
-```
+---
 
-数据存在：
-
-`~/Library/Containers/com.simplemelody.app/Data/Library/Application Support/default.store`
-
-## 仓库里有什么
-
-```
-Simple-Melody/
-├── SimpleMelody-1.8.5.dmg       # 最新安装包（显眼放在根目录）
-├── SimpleMelody-1.8.5.zip
-├── SimpleMelody.xcodeproj/      # Xcode 工程
-├── SimpleMelody/                # 应用源码（v1.8.5）
-├── skills/                      # 词炼成 / 曲炼成（与 App 内置 Skill 内容一致）
-│   ├── smelody-lyric-create/SKILL.md
-│   └── smelody-music-create/SKILL.md
-├── samples/                     # 示例 .smelody.txt 与曲炼成输出
-└── scripts/resize_icons.py
-```
-
-### 技能（Skills）
-
-`SimpleMelody/Resources/*.SKILL`（打进 App 的副本）和根目录 `skills/*/SKILL.md` 是同一份内容，没有缺失或分叉：
-
-| Skill | 用途 |
-|---|---|
-| `smelody-lyric-create` | 让 AI 写出可导入 Simple Melody 的 `.smelody.txt` |
-| `smelody-music-create` | 从 `.smelody.txt` 提炼给作曲 AI（SUNO / Udio 等）的提示 |
-
-把 `skills/smelody-lyric-create` 和 `skills/smelody-music-create` 拷到 Agent 的 skills 目录即可。App 设置里的「技能炼成」也会导出同样的文件。
-
-### 示例
-
-| 文件 | 说明 |
-|---|---|
-| `samples/夏日漫步.smelody.txt` | 完整歌词工程（可导入） |
-| `samples/桜の約束.smelody.txt` | 日语示例 |
-| `samples/夏日漫步.曲炼成输出.v2.txt` | 曲炼成产物示例 |
-
-## 快捷键
-
-| 快捷键 | 操作 |
-|---|---|
-| ⌘N | 新建歌曲 |
-| ⇧⌘N | 新建段落 |
-| ⌘D | 删除选中曲目 |
-| Command-Esc | 取消正在进行的 Imagine |
-
-## 许可
-
-[MIT](LICENSE) © 2026 VlanTech / Vlan_Channel
-
-开发者：Vlan_Tech · `vlantech@126.com`
+[反馈问题](https://github.com/VlanTech/Simple-Melody/issues) · [历次更新](https://github.com/VlanTech/Simple-Melody/releases) · [MIT 许可](LICENSE) · © 2026 VlanTech / Vlan_Channel

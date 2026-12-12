@@ -29,6 +29,7 @@ enum SongEditAction: String, Equatable, CaseIterable {
     case duplicateSong
     case createSong
     case disbandFolder
+    case editSongMetadata
 
     /// 各语言里的叫法。顺序与 allCases 一致。使用指南不再逐条列出。
     static func guidePhrases(for language: AppLanguage) -> [String] {
@@ -38,14 +39,14 @@ enum SongEditAction: String, Equatable, CaseIterable {
                 "删除段落", "添加段落", "复制段落", "重排段落", "修改段落拍数", "修改段落类型",
                 "折叠或展开段落", "修改注音", "修改笔记", "修改译文", "把歌曲移到回收站", "从回收站恢复歌曲", "移动歌曲到文件夹",
                 "调整歌曲顺序", "修改节拍", "修改速度", "修改调式", "修改语言", "删除灵感", "添加灵感", "修改灵感类型", "修改灵感正文",
-                "Imagine 写回", "复制歌曲", "新建歌曲", "解散文件夹",
+                "Imagine 写回", "复制歌曲", "新建歌曲", "解散文件夹", "修改曲目信息",
             ]
         case .traditionalChinese:
             return [
                 "刪除段落", "添加段落", "複製段落", "重排段落", "修改段落拍數", "修改段落類型",
                 "摺疊或展開段落", "修改注音", "修改筆記", "修改譯文", "把歌曲移到資源回收桶", "從資源回收桶恢復歌曲", "移動歌曲到資料夾",
                 "調整歌曲順序", "修改節拍", "修改速度", "修改調式", "修改語言", "刪除靈感", "添加靈感", "修改靈感類型", "修改靈感正文",
-                "Imagine 寫回", "複製歌曲", "新建歌曲", "解散資料夾",
+                "Imagine 寫回", "複製歌曲", "新建歌曲", "解散資料夾", "修改曲目資訊",
             ]
         case .english:
             return [
@@ -55,7 +56,7 @@ enum SongEditAction: String, Equatable, CaseIterable {
                 "move a song to a folder", "reorder songs", "edit the meter", "edit the tempo", "edit the key",
                 "edit languages",
                 "delete an idea", "add an idea", "edit an idea's type", "edit an idea's text", "Imagine write",
-                "duplicate a song", "create a song", "disband a folder",
+                "duplicate a song", "create a song", "disband a folder", "edit song metadata",
             ]
         case .japanese:
             return [
@@ -63,7 +64,7 @@ enum SongEditAction: String, Equatable, CaseIterable {
                 "セクションの拍数を変更", "セクションの種類を変更", "セクションを折りたたむ／開く",
                 "ふりがなを変更", "メモを変更", "訳文を変更", "曲をゴミ箱へ", "曲をゴミ箱から戻す", "曲をフォルダへ移動",
                 "曲の順序を変更", "拍子を変更", "テンポを変更", "調を変更", "言語を変更", "着想を削除", "着想を追加",
-                "着想の種類を変更", "着想の本文を変更", "Imagine の書き戻し", "曲を複製", "曲を新規作成", "フォルダを解散",
+                "着想の種類を変更", "着想の本文を変更", "Imagine の書き戻し", "曲を複製", "曲を新規作成", "フォルダを解散", "曲の情報を編集",
             ]
         case .korean:
             return [
@@ -71,7 +72,7 @@ enum SongEditAction: String, Equatable, CaseIterable {
                 "섹션 종류 수정", "섹션 접기 또는 펼치기", "후리가나 수정", "메모 수정", "번역 수정", "곡을 휴지통으로",
                 "곡을 휴지통에서 복원", "곡을 폴더로 이동", "곡 순서 변경", "박자 수정", "빠르기 수정", "조성 수정", "언어 수정",
                 "영감 삭제", "영감 추가", "영감 종류 수정", "영감 본문 수정", "Imagine 쓰기", "곡 복제", "곡 새로 만들기",
-                "폴더 해제",
+                "폴더 해제", "곡 정보 수정",
             ]
         case .spanish:
             return [
@@ -83,7 +84,7 @@ enum SongEditAction: String, Equatable, CaseIterable {
                 "reordenar canciones", "editar el compás", "editar el tempo", "editar la tonalidad",
                 "editar idiomas", "eliminar una idea",
                 "añadir una idea", "editar el tipo de una idea", "editar el texto de una idea", "escritura de Imagine",
-                "duplicar una canción", "crear una canción", "disolver una carpeta",
+                "duplicar una canción", "crear una canción", "disolver una carpeta", "editar datos de la canción",
             ]
         }
     }
@@ -140,9 +141,47 @@ struct SongUndoSnapshot: Equatable {
     var ideas: [IdeaUndoSnapshot] = []
 }
 
+enum SongMetadataField: Equatable {
+    case title, artist, key, tags, bpm
+
+    static func parsedTempo(_ text: String) -> Int? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? 0 : Int(trimmed)
+    }
+
+    func restore(_ text: String, expected: String, in snapshot: inout SongUndoSnapshot) {
+        switch self {
+        case .title where snapshot.title == expected:
+            snapshot.title = text
+        case .artist where snapshot.artist == expected:
+            snapshot.artist = text
+        case .key where (snapshot.musicalKey ?? "") == expected:
+            snapshot.musicalKey = text.isEmpty ? nil : text
+        case .tags:
+            func tags(_ value: String) -> [String] {
+                value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            }
+            if snapshot.tags == tags(expected) { snapshot.tags = tags(text) }
+        case .bpm where String(snapshot.bpm ?? 0) == expected:
+            if let value = Self.parsedTempo(text) { snapshot.bpm = value == 0 ? nil : value }
+        default:
+            break
+        }
+    }
+}
+
+struct SongTiming: Equatable {
+    var bpm: Int?
+    var beat: String
+}
+
 enum SongEditChange: Equatable {
     /// 把这首歌整份换回动作之前。
     case restore(SongUndoSnapshot)
+    case restoreSectionOrder(songID: UUID, orders: [UUID: Int])
+    case restoreBeatCount(songID: UUID, sectionID: UUID, value: Int, expected: Int)
+    case restoreMetadata(songID: UUID, field: SongMetadataField, value: String, expected: String)
+    case restoreTiming(songID: UUID, value: SongTiming, expected: SongTiming)
     /// 撤掉后来新建或复制出来的歌。
     case remove(songID: String)
     /// 还没添加的灵感草稿。不改歌曲本身。
@@ -261,6 +300,27 @@ enum SongEditLibrary {
                 }
             case .remove(let songID):
                 result.removeAll { $0.id == songID }
+            case .restoreSectionOrder(let songID, let orders):
+                guard let index = result.firstIndex(where: { $0.id == songID.uuidString }) else { continue }
+                for section in result[index].sections.indices {
+                    guard let id = UUID(uuidString: result[index].sections[section].id),
+                          let order = orders[id] else { continue }
+                    result[index].sections[section].order = order
+                }
+                result[index].sections.sort { $0.order < $1.order }
+            case .restoreBeatCount(let songID, let sectionID, let value, let expected):
+                guard let i = result.firstIndex(where: { $0.id == songID.uuidString }),
+                      let j = result[i].sections.firstIndex(where: { $0.id == sectionID.uuidString }),
+                      result[i].sections[j].beatCount == expected else { continue }
+                result[i].sections[j].beatCount = value
+            case .restoreMetadata(let songID, let field, let value, let expected):
+                guard let index = result.firstIndex(where: { $0.id == songID.uuidString }) else { continue }
+                field.restore(value, expected: expected, in: &result[index])
+            case .restoreTiming(let songID, let value, let expected):
+                guard let index = result.firstIndex(where: { $0.id == songID.uuidString }),
+                      result[index].bpm == expected.bpm, result[index].beat == expected.beat else { continue }
+                result[index].bpm = value.bpm
+                result[index].beat = value.beat
             case .composer:
                 break
             }

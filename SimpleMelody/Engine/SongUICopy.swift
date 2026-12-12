@@ -2,6 +2,11 @@
 
 import Foundation
 import CoreGraphics
+#if SMELODY_XCTEST
+@preconcurrency import Security
+#else
+import Security
+#endif
 
 enum PreviewCaptionSource: String, CaseIterable, Equatable {
     case notes
@@ -292,6 +297,17 @@ enum RightPanelMode: String, Hashable, Codable {
     case idea
     case preview
     case settings
+
+    var needsSong: Bool { self == .idea || self == .preview }
+
+    func visibleMode(hasSong: Bool) -> Self {
+        needsSong && !hasSong ? .off : self
+    }
+
+    func toggling(_ panel: Self, on: Bool, hasSong: Bool) -> Self {
+        guard panel.visibleMode(hasSong: hasSong) != .off else { return self }
+        return on ? panel : (self == panel ? .off : self)
+    }
 }
 
 /// 右栏进入 / 离开的边。视图把它映射成已有的 move + opacity。
@@ -401,7 +417,7 @@ enum MainWindowLaunch {
 }
 
 /// 用户填写的大模型接入信息。只保存，不发起请求。
-struct LLMConnection: Equatable {
+struct LLMConnection: Equatable, Sendable {
     var baseURL: String
     var modelName: String
     var apiKey: String
@@ -409,33 +425,168 @@ struct LLMConnection: Equatable {
     static let empty = LLMConnection(baseURL: "", modelName: "", apiKey: "")
 }
 
-struct LLMAPIKeyStore {
+protocol LLMCredentialVault: Sendable {
+    func read() throws -> String?
+    func write(_ value: String) throws
+    func remove() throws
+}
+
+struct LLMCredentialError: LocalizedError {
+    let status: OSStatus?
+    var errorDescription: String? {
+        let message = L("无法访问系统钥匙串，请重试")
+        return status.map { message + " (\($0))" } ?? message
+    }
+}
+
+/// 查询限定到本应用的一条通用密码，URL 和模型名仍是普通偏好。
+struct SystemLLMCredentialVault: LLMCredentialVault {
+    let service: String
+    let account: String
+    #if SMELODY_XCTEST
+    var isolatedKeychain: SecKeychain?
+    #endif
+    init(service: String = "com.simplemelody.app.llm", account: String = "primary") {
+        self.service = service; self.account = account
+    }
+    private var query: [String: Any] {
+        var attributes: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service, kSecAttrAccount as String: account
+        ]
+        #if SMELODY_XCTEST
+        if let isolatedKeychain { attributes[kSecMatchSearchList as String] = [isolatedKeychain] }
+        #endif
+        return attributes
+    }
+    func read() throws -> String? {
+        var request = query
+        request[kSecReturnData as String] = true
+        request[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(request as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw LLMCredentialError(status: status) }
+        guard let data = result as? Data, let value = String(data: data, encoding: .utf8) else {
+            throw LLMCredentialError(status: nil)
+        }
+        return value
+    }
+    func write(_ value: String) throws {
+        let attributes = [kSecValueData as String: Data(value.utf8)]
+        var status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            var request = query.merging(attributes) { _, value in value }
+            #if SMELODY_XCTEST
+            if let isolatedKeychain {
+                request.removeValue(forKey: kSecMatchSearchList as String)
+                request[kSecUseKeychain as String] = isolatedKeychain
+            }
+            #endif
+            status = SecItemAdd(request as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else { throw LLMCredentialError(status: status) }
+    }
+    func remove() throws {
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw LLMCredentialError(status: status) }
+    }
+}
+
+/// 同一进程的迁移、保存与清除串行执行。UI 通过异步入口在后台访问 Keychain。
+struct LLMAPIKeyStore: @unchecked Sendable {
+    static let shared = LLMAPIKeyStore()
     static let baseURLKey = "llm.api.baseURL"
     static let modelKey = "llm.api.model"
     static let storageKey = "llm.api.key"
-    var defaults: UserDefaults
-
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
+    let defaults: UserDefaults
+    let vault: any LLMCredentialVault
+    private static let accessLock = NSLock()
+    /// 只在当前进程复用已验证的凭据；视图重建不应重新触发钥匙串授权。
+    private final class Session: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cachedKey: String?
+        var key: String? {
+            get { lock.lock(); defer { lock.unlock() }; return cachedKey }
+            set { lock.lock(); defer { lock.unlock() }; cachedKey = newValue }
+        }
     }
+    private let session = Session()
 
-    func current() -> LLMConnection {
-        LLMConnection(
-            baseURL: defaults.string(forKey: Self.baseURLKey) ?? "",
-            modelName: defaults.string(forKey: Self.modelKey) ?? "",
-            apiKey: defaults.string(forKey: Self.storageKey) ?? ""
-        )
+    init(defaults: UserDefaults = .standard, vault: any LLMCredentialVault = SystemLLMCredentialVault()) {
+        self.defaults = defaults; self.vault = vault
     }
-
-    func save(_ connection: LLMConnection) {
-        defaults.set(connection.baseURL, forKey: Self.baseURLKey)
-        defaults.set(connection.modelName, forKey: Self.modelKey)
-        defaults.set(connection.apiKey, forKey: Self.storageKey)
+    private func serialized<T>(_ operation: () throws -> T) rethrows -> T {
+        Self.accessLock.lock()
+        defer { Self.accessLock.unlock() }
+        return try operation()
     }
-
-    func clear() {
-        defaults.removeObject(forKey: Self.baseURLKey)
-        defaults.removeObject(forKey: Self.modelKey)
-        defaults.removeObject(forKey: Self.storageKey)
+    private func connection(key: String) -> LLMConnection {
+        LLMConnection(baseURL: defaults.string(forKey: Self.baseURLKey) ?? "",
+                      modelName: defaults.string(forKey: Self.modelKey) ?? "", apiKey: key)
+    }
+    /// 打开普通设置只取网址、模型和内存缓存，不访问钥匙串，也不迁移旧值。
+    func preferences() -> LLMConnection {
+        connection(key: "")
+    }
+    func cachedConnection() -> LLMConnection? {
+        session.key.map { connection(key: $0) }
+    }
+    func savePreferences(baseURL: String, modelName: String) {
+        // UserDefaults 自身可并发使用，普通偏好不等待后台钥匙串的授权锁。
+        defaults.set(baseURL, forKey: Self.baseURLKey)
+        defaults.set(modelName, forKey: Self.modelKey)
+    }
+    func current() throws -> LLMConnection {
+        try serialized {
+            if let key = session.key { return connection(key: key) }
+            var key = try vault.read() ?? ""
+            if let legacy = defaults.string(forKey: Self.storageKey) {
+                // 已存在的 Keychain 值可能是上次保存的新 Key，不能被旧偏好覆盖。
+                if key.isEmpty {
+                    key = legacy
+                    if key.isEmpty { try vault.remove() } else { try vault.write(key) }
+                    guard (try vault.read() ?? "") == key else { throw LLMCredentialError(status: nil) }
+                }
+                defaults.removeObject(forKey: Self.storageKey)
+            }
+            session.key = key
+            return connection(key: key)
+        }
+    }
+    func save(_ connection: LLMConnection) throws {
+        try serialized {
+            if session.key != connection.apiKey {
+                session.key = nil
+                if connection.apiKey.isEmpty { try vault.remove() } else { try vault.write(connection.apiKey) }
+                guard (try vault.read() ?? "") == connection.apiKey else { throw LLMCredentialError(status: nil) }
+                session.key = connection.apiKey
+            }
+            defaults.set(connection.baseURL, forKey: Self.baseURLKey)
+            defaults.set(connection.modelName, forKey: Self.modelKey)
+            defaults.removeObject(forKey: Self.storageKey)
+        }
+    }
+    func clear() throws {
+        try serialized {
+            session.key = nil
+            defer {
+                defaults.removeObject(forKey: Self.baseURLKey)
+                defaults.removeObject(forKey: Self.modelKey)
+                defaults.removeObject(forKey: Self.storageKey)
+            }
+            try vault.remove()
+            guard try vault.read() == nil else { throw LLMCredentialError(status: nil) }
+            session.key = ""
+        }
+    }
+    func loadAsync() async throws -> LLMConnection {
+        try await Task.detached(priority: .userInitiated) { try self.current() }.value
+    }
+    func saveAsync(_ connection: LLMConnection) async throws {
+        try await Task.detached(priority: .userInitiated) { try self.save(connection) }.value
+    }
+    func clearAsync() async throws {
+        try await Task.detached(priority: .userInitiated) { try self.clear() }.value
     }
 }
